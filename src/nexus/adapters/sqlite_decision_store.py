@@ -51,10 +51,11 @@ class SqliteDecisionStore:
             conn.commit()
 
     def save(self, decision: Decision) -> None:
+        """Append a decision. Same decision_id twice is an error (append-only)."""
         with self._connect() as conn:
             conn.execute(
                 """
-                INSERT OR REPLACE INTO decisions (
+                INSERT INTO decisions (
                     decision_id, person_id, model_version, score, probability,
                     outcome, reason_codes, features,
                     lgd, ead, expected_loss, policy_version,

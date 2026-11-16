@@ -20,6 +20,7 @@ from nexus.application.fpa_investigate import investigate_variance
 from nexus.application.scoring import score_application
 from nexus.domain.llm_gateway import LLMMessage, LLMRequest
 from nexus.domain.scorecard.scorecard import Scorecard
+from nexus.application.replay import replay_decision
 
 app = FastAPI(
     title="Nexus Decision Platform",
@@ -47,25 +48,38 @@ _champion_store = ChampionStore("artifacts/champion.json")
 _scorecard: Scorecard | None = None
 
 
+def _resolve_scorecard_path() -> tuple[Path, str]:
+    data = _champion_store.get()
+    if data and data.get("model_version"):
+        version = str(data["model_version"])
+        path = Path(f"artifacts/scorecard_{version}.pkl")
+        if path.exists():
+            return path, version
+    # fallback
+    return SCORECARD_PATH, MODEL_VERSION
+
+
 def _load_scorecard() -> Scorecard:
     global _scorecard
+    path, _version = _resolve_scorecard_path()
     if _scorecard is not None:
         return _scorecard
-    if not SCORECARD_PATH.exists():
+    if not path.exists():
         raise HTTPException(
             status_code=503,
-            detail=f"Scorecard not found at {SCORECARD_PATH}. Run the experiment first.",
+            detail=f"Scorecard not found at {path}. Run the experiment first.",
         )
-    with open(SCORECARD_PATH, "rb") as f:
+    with open(path, "rb") as f:
         _scorecard = pickle.load(f)
     return _scorecard
 
 
 class ScoreRequest(BaseModel):
-    person_id: str
-    income: float
-    age: float
+    person_id: str = Field(..., min_length=1, max_length=128)
+    income: float = Field(..., gt=0, le=10_000_000)
+    age: float = Field(..., ge=18, le=100)
     utilisation: float = Field(..., ge=0, le=1)
+    ead: float = Field(default=10_000.0, gt=0, le=50_000_000)
 
 
 class ScoreResponse(BaseModel):
@@ -129,6 +143,7 @@ def get_decision(decision_id: str) -> dict:
 
 @app.post("/score", response_model=ScoreResponse)
 def score(req: ScoreRequest) -> ScoreResponse:
+    path, version = _resolve_scorecard_path()
     sc = _load_scorecard()
     decision = score_application(
         sc,
@@ -138,7 +153,8 @@ def score(req: ScoreRequest) -> ScoreResponse:
             "utilisation": req.utilisation,
         },
         person_id=req.person_id,
-        model_version=MODEL_VERSION,
+        model_version=version,
+        ead=req.ead,
         store=_store,
     )
     return ScoreResponse(
@@ -186,6 +202,26 @@ def fpa_investigate(req: FPARequest) -> dict:
 class ExplainRequest(BaseModel):
     decision_id: str
     question: str = "Why was this decision made?"
+
+
+@app.post("/decisions/{decision_id}/replay")
+def replay(decision_id: str) -> dict:
+    original = _store.get(decision_id)
+    if original is None:
+        raise HTTPException(status_code=404, detail="Decision not found")
+    sc = _load_scorecard()
+    r = replay_decision(original, sc)
+    return {
+        "decision_id": decision_id,
+        "original_outcome": original.outcome.value,
+        "replay_outcome": r.replay_outcome,
+        "original_score": original.score,
+        "replay_score": r.replay_score,
+        "score_delta": r.score_delta,
+        "probability_delta": r.probability_delta,
+        "outcome_changed": r.outcome_changed,
+        "replay_expected_loss": r.replay_expected_loss,
+    }
 
 
 @app.post("/support/explain")
