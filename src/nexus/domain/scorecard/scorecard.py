@@ -67,16 +67,26 @@ class Scorecard:
         return self.offset + self.factor * np.log(odds)
 
     def reason_codes(self, row: pd.Series, top_k: int = 3) -> tuple[str, ...]:
-        """Top-k features that most hurt the score (most negative contribution)."""
+        """Top-k adverse drivers with human-readable codes."""
+        label_map = {
+            "utilisation": "HIGH_UTILISATION",
+            "income": "LOW_INCOME",
+            "age": "AGE_BAND",
+        }
         contribs: list[tuple[str, float]] = []
         for f in self.features:
             woe = float(self.binnings[f].transform(pd.Series([row[f]]))[0])
             beta = self.coefficients[f]
-            # contribution to logit (higher → higher P(bad) → worse)
+            # higher beta*woe → higher P(bad) → more adverse
             contribs.append((f, beta * woe))
-        # most positive contrib to P(bad) = worst for applicant
         contribs.sort(key=lambda t: t[1], reverse=True)
-        return tuple(f"RC:{name}" for name, _ in contribs[:top_k])
+        codes: list[str] = []
+        for name, contrib in contribs[:top_k]:
+            if contrib <= 0:
+                continue  # skip non-adverse
+            label = label_map.get(name, name.upper())
+            codes.append(f"RC:{label}")
+        return tuple(codes)
 
     def score_one(self, row: pd.Series, top_k: int = 3) -> ScorecardResult:
         df = row.to_frame().T

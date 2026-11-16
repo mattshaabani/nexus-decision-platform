@@ -26,23 +26,33 @@ from nexus.domain.model_card import build_model_card, render_model_card_markdown
 from nexus.domain.models import Decision, DecisionOutcome
 from nexus.domain.monitoring import monitor_scores
 from nexus.domain.scorecard import fit_scorecard
+from nexus.domain.evaluation import person_split_overlap
+from nexus.domain.evaluation import bootstrap_gini_person_clustered
 
 
-def make_synthetic(n: int = 3000, seed: int = 42) -> pd.DataFrame:
+def make_synthetic(n: int = 3000, seed: int = 42, n_persons: int = 1000) -> pd.DataFrame:
+    """Person-consistent panel: each person has stable traits; multiple apps over time."""
     rng = np.random.default_rng(seed)
-    # time axis
     dates = pd.date_range("2022-01-01", periods=n, freq="D")
-    income = rng.normal(55_000, 18_000, n).clip(12_000, 200_000)
-    age = rng.integers(22, 68, n)
-    util = rng.uniform(0, 1, n)  # credit utilisation
-    person_id = rng.integers(0, n // 3, n)  # ~3 rows per person
-    protected = rng.integers(0, 2, n)  # binary protected group
+
+    # Stable person attributes
+    base_income = rng.normal(55_000, 15_000, n_persons).clip(12_000, 180_000)
+    base_age = rng.integers(22, 60, n_persons)
+    base_util = rng.uniform(0.05, 0.85, n_persons)
+    protected = rng.integers(0, 2, n_persons)
+
+    person_id = rng.integers(0, n_persons, n)
+    # Mild time noise around person baseline (not a new person each row)
+    income = (base_income[person_id] + rng.normal(0, 2_000, n)).clip(12_000, 200_000)
+    age = (base_age[person_id] + ((dates.year - 2022) * 0 + 0)).astype(int)  # age fixed in demo
+    util = np.clip(base_util[person_id] + rng.normal(0, 0.05, n), 0.0, 1.0)
 
     logit = (
         -1.8
         - 0.000035 * (income - 55_000)
         - 0.025 * (age - 40)
         + 1.4 * util
+        + 0.15 * protected[person_id]  # small group effect for fairness demos
     )
     p = 1 / (1 + np.exp(-logit))
     y = rng.binomial(1, p)
@@ -55,7 +65,7 @@ def make_synthetic(n: int = 3000, seed: int = 42) -> pd.DataFrame:
             "age": age,
             "utilisation": util,
             "default": y,
-            "protected": protected,
+            "protected": protected[person_id],
         }
     )
 
@@ -73,6 +83,11 @@ def main() -> int:
         oot_start="2023-08-01",
     )
     print(f"   train={len(train)}  oot={len(oot)}")
+    ov = person_split_overlap(train["person_id"].values, oot["person_id"].values)
+    print(
+        f"   persons train={ov.n_train_persons} oot={ov.n_oot_persons} "
+        f"overlap={ov.n_overlap_persons} ({ov.overlap_rate_oot:.1%} of OOT)"
+    )
 
     features = ["income", "age", "utilisation"]
     print(f"3. Fit scorecard on train ({features})")
@@ -133,6 +148,13 @@ def main() -> int:
     for r in retrain.reasons:
         print(f"   reason: {r}")
 
+
+    boot = bootstrap_gini_person_clustered(y_oot, proba, pids, n_boot=200, seed=seed)
+    print(
+        f"   Gini 95% CI (person bootstrap)="
+        f"[{boot.low:.4f}, {boot.high:.4f}]  n_boot={boot.n_boot}"
+    )
+
     print("5. Fairness (person-level)")
     fair = four_fifths_and_eo(
         pids,
@@ -143,8 +165,10 @@ def main() -> int:
     )
     print(
         f"   four_fifths={fair.four_fifths_ratio:.3f}  eo_gap={fair.eo_gap:.3f}  "
-        f"n_a={fair.n_persons_a} n_b={fair.n_persons_b}"
+        f"n_a={fair.n_persons_a} n_b={fair.n_persons_b}  reliable={fair.reliable}"
     )
+    if fair.note:
+        print(f"   note: {fair.note}")
 
     print("6. Quality gate (champion–challenger)")
     # Serialize the exact model artifact before evaluation and bind promotion to its digest.

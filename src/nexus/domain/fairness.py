@@ -7,6 +7,19 @@ from dataclasses import dataclass
 import numpy as np
 
 
+MIN_GROUP_PERSONS = 30
+
+
+@dataclass(frozen=True)
+class FairnessResult:
+    four_fifths_ratio: float
+    eo_gap: float
+    n_persons_a: int
+    n_persons_b: int
+    reliable: bool
+    note: str = ""
+
+
 @dataclass(frozen=True)
 class FairnessResult:
     four_fifths_ratio: float
@@ -88,6 +101,14 @@ def four_fifths_and_eo(
         if max(rate_a, rate_b) < 1e-9
         else min(rate_a, rate_b) / max(rate_a, rate_b)
     )
+
+    reliable = n_a >= MIN_GROUP_PERSONS and n_b >= MIN_GROUP_PERSONS
+    note = ""
+    if not reliable:
+        note = (
+            f"Group sizes below minimum ({MIN_GROUP_PERSONS}): "
+            f"n_a={n_a}, n_b={n_b}"
+        )
 
     return FairnessResult(
         four_fifths_ratio=float(ratio),
