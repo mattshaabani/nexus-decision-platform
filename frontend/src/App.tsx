@@ -1,12 +1,19 @@
 import { useEffect, useState } from "react";
-import { Link, Route, Routes } from "react-router-dom";
+import { Link, Route, Routes, useLocation } from "react-router-dom";
 import { api } from "./api";
 import type { Champion, ExplainResponse, FPAResponse, ScoreResponse } from "./api";
 import "./App.css";
 
+function outcomeClass(outcome: string): string {
+  const o = outcome.toLowerCase();
+  if (o.includes("approve")) return "approve";
+  if (o.includes("refer")) return "refer";
+  return "decline";
+}
 
 export default function App() {
-  const [health, setHealth] = useState<string>("…");
+  const location = useLocation();
+  const [health, setHealth] = useState("…");
   const [champion, setChampion] = useState<Champion | null>(null);
   const [champError, setChampError] = useState<string | null>(null);
 
@@ -15,6 +22,7 @@ export default function App() {
     income: 55000,
     age: 35,
     utilisation: 0.35,
+    ead: 10000,
   });
   const [result, setResult] = useState<ScoreResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -64,32 +72,11 @@ export default function App() {
     }
   }
 
-  const championCard = (
-    <section className="card">
-      <h2>Champion</h2>
-      {champError && <p className="error">{champError}</p>}
-      {champion && (
-        <div>
-          <p>
-            <strong>{champion.model_version}</strong>
-          </p>
-          <ul>
-            {Object.entries(champion.metrics).map(([k, v]) => (
-              <li key={k}>
-                <strong>{k}</strong>:{" "}
-                {typeof v === "number" ? v.toFixed(4) : String(v)}
-              </li>
-            ))}
-          </ul>
-        </div>
-      )}
-    </section>
-  );
-
   const decisioning = (
-    <>
+    <div className="grid">
       <section className="card">
         <h2>Score application</h2>
+        <p className="muted">Policy-separated decision · EL from PD × LGD × EAD</p>
         <form onSubmit={onScore} className="form">
           <label>
             Person ID
@@ -103,9 +90,7 @@ export default function App() {
             <input
               type="number"
               value={form.income}
-              onChange={(e) =>
-                setForm({ ...form, income: Number(e.target.value) })
-              }
+              onChange={(e) => setForm({ ...form, income: Number(e.target.value) })}
             />
           </label>
           <label>
@@ -129,198 +114,225 @@ export default function App() {
               }
             />
           </label>
+          <label>
+            EAD (exposure)
+            <input
+              type="number"
+              value={form.ead}
+              onChange={(e) => setForm({ ...form, ead: Number(e.target.value) })}
+            />
+          </label>
           <button type="submit" disabled={busy}>
-            {busy ? "Scoring…" : "Score"}
+            {busy ? "Scoring…" : "Run decision"}
           </button>
         </form>
         {error && <p className="error">{error}</p>}
         {result && (
           <div className="result">
             <p>
-              Outcome: <strong>{result.outcome}</strong> · Score{" "}
-              {result.score.toFixed(1)} · PD {result.probability.toFixed(4)}
+              <span className={`badge ${outcomeClass(result.outcome)}`}>
+                {result.outcome}
+              </span>{" "}
+              <strong>{result.score.toFixed(1)}</strong> · PD{" "}
+              {(result.probability * 100).toFixed(2)}%
             </p>
-            <p>Decision ID: {result.decision_id}</p>
-            <p>Reasons: {result.reason_codes.join(", ")}</p>
-          </div>
-        )}
-      </section>
-
-      <section className="card">
-        <h2>Lookup decision</h2>
-        <form
-          className="form"
-          onSubmit={async (e) => {
-            e.preventDefault();
-            setLookupError(null);
-            setLookup(null);
-            try {
-              const d = await api.decision(lookupId.trim());
-              setLookup(d);
-            } catch (err) {
-              setLookupError(err instanceof Error ? err.message : String(err));
-            }
-          }}
-        >
-          <label>
-            Decision ID
-            <input
-              value={lookupId}
-              onChange={(e) => setLookupId(e.target.value)}
-              placeholder="paste decision_id from score result"
-            />
-          </label>
-          <button type="submit">Lookup</button>
-        </form>
-        {lookupError && <p className="error">{lookupError}</p>}
-        {lookup && (
-          <pre
-            className="result"
-            style={{ whiteSpace: "pre-wrap", fontSize: "0.85rem" }}
-          >
-            {JSON.stringify(lookup, null, 2)}
-          </pre>
-        )}
-      </section>
-
-      <section className="card">
-        <h2>Support explain</h2>
-        <p className="muted">
-          Uses decision id from lookup / score. Never changes the outcome.
-        </p>
-        <button
-          type="button"
-          disabled={explainBusy || !lookupId.trim()}
-          onClick={async () => {
-            setExplainBusy(true);
-            setExplainError(null);
-            setExplainText(null);
-            try {
-              const r = await api.explain(
-                lookupId.trim(),
-                "Why was this decision made?"
-              );
-              setExplainText(r);
-            } catch (err) {
-              setExplainError(err instanceof Error ? err.message : String(err));
-            } finally {
-              setExplainBusy(false);
-            }
-          }}
-        >
-          {explainBusy ? "Explaining…" : "Explain decision"}
-        </button>
-        {explainError && <p className="error">{explainError}</p>}
-        {explainText && (
-          <div className="result">
-            <p>{explainText.explanation}</p>
-            <p className="muted">
-              grounding={explainText.grounding} · model={explainText.model} ·
-              cached={String(explainText.cached)}
-            </p>
-            {explainText.citations && explainText.citations.length > 0 && (
-              <ul>
-                {explainText.citations.map((c) => (
-                  <li key={c.chunk_id}>
-                    {c.title} ({c.chunk_id}) · score {c.score.toFixed(2)}
-                  </li>
-                ))}
-              </ul>
+            <p className="muted mono">id {result.decision_id}</p>
+            <p>Reasons: {result.reason_codes.join(", ") || "—"}</p>
+            {"expected_loss" in result && (
+              <p className="muted">
+                EL ≈ {Number((result as ScoreResponse & { expected_loss?: number }).expected_loss).toFixed(2)} ·{" "}
+                {(result as ScoreResponse & { policy_version?: string }).policy_version}
+              </p>
             )}
-            <section className="card">
-        <h2>FP&A investigate</h2>
-        <p className="muted">Narrative only — does not book forecasts or change decisions.</p>
-        <form
-          className="form"
-          onSubmit={async (e) => {
-            e.preventDefault();
-            setFpaBusy(true);
-            setFpaError(null);
-            setFpaResult(null);
-            try {
-              const r = await api.fpaInvestigate(fpaForm);
-              setFpaResult(r);
-            } catch (err) {
-              setFpaError(err instanceof Error ? err.message : String(err));
-            } finally {
-              setFpaBusy(false);
-            }
-          }}
-        >
-          <label>
-            Metric
-            <input
-              value={fpaForm.metric_name}
-              onChange={(e) =>
-                setFpaForm({ ...fpaForm, metric_name: e.target.value })
+          </div>
+        )}
+      </section>
+
+      <div style={{ display: "grid", gap: "1rem" }}>
+        <section className="card">
+          <h2>Lookup & explain</h2>
+          <form
+            className="form"
+            onSubmit={async (e) => {
+              e.preventDefault();
+              setLookupError(null);
+              setLookup(null);
+              try {
+                setLookup(await api.decision(lookupId.trim()));
+              } catch (err) {
+                setLookupError(err instanceof Error ? err.message : String(err));
               }
-            />
-          </label>
-          <label>
-            Actual
-            <input
-              type="number"
-              step="0.001"
-              value={fpaForm.actual}
-              onChange={(e) =>
-                setFpaForm({ ...fpaForm, actual: Number(e.target.value) })
+            }}
+          >
+            <label>
+              Decision ID
+              <input
+                value={lookupId}
+                onChange={(e) => setLookupId(e.target.value)}
+                placeholder="from score result"
+              />
+            </label>
+            <button type="submit" className="secondary">
+              Lookup
+            </button>
+          </form>
+          {lookupError && <p className="error">{lookupError}</p>}
+          {lookup && (
+            <pre className="result mono">{JSON.stringify(lookup, null, 2)}</pre>
+          )}
+          <button
+            type="button"
+            className="secondary"
+            style={{ marginTop: "0.75rem" }}
+            disabled={explainBusy || !lookupId.trim()}
+            onClick={async () => {
+              setExplainBusy(true);
+              setExplainError(null);
+              setExplainText(null);
+              try {
+                setExplainText(
+                  await api.explain(lookupId.trim(), "Why was this decision made?")
+                );
+              } catch (err) {
+                setExplainError(err instanceof Error ? err.message : String(err));
+              } finally {
+                setExplainBusy(false);
               }
-            />
-          </label>
-          <label>
-            Plan
-            <input
-              type="number"
-              step="0.001"
-              value={fpaForm.plan}
-              onChange={(e) =>
-                setFpaForm({ ...fpaForm, plan: Number(e.target.value) })
-              }
-            />
-          </label>
-          <label>
-            Period
-            <input
-              value={fpaForm.period}
-              onChange={(e) =>
-                setFpaForm({ ...fpaForm, period: e.target.value })
-              }
-            />
-          </label>
-          <button type="submit" disabled={fpaBusy}>
-            {fpaBusy ? "Investigating…" : "Investigate"}
+            }}
+          >
+            {explainBusy ? "Explaining…" : "Explain (grounded)"}
           </button>
-        </form>
-        {fpaError && <p className="error">{fpaError}</p>}
-        {fpaResult && (
-          <div className="result">
-            <p>{fpaResult.summary}</p>
-            <p className="muted">
-              {fpaResult.grounding} · {fpaResult.model}
-            </p>
+          {explainError && <p className="error">{explainError}</p>}
+          {explainText && (
+            <div className="result">
+              <p>{explainText.explanation}</p>
+              <p className="muted">
+                {explainText.grounding} · {explainText.model}
+              </p>
+            </div>
+          )}
+        </section>
+      </div>
+    </div>
+  );
+
+  const championPage = (
+    <section className="card">
+      <h2>Champion model</h2>
+      {champError && <p className="error">{champError}</p>}
+      {champion && (
+        <>
+          <p>
+            <strong>{champion.model_version}</strong>
+          </p>
+          <div className="metrics">
+            {Object.entries(champion.metrics).map(([k, v]) => (
+              <div className="metric" key={k}>
+                <div className="k">{k}</div>
+                <div className="v">{typeof v === "number" ? v.toFixed(4) : String(v)}</div>
+              </div>
+            ))}
           </div>
-        )}
-      </section>
-          </div>
-        )}
-      </section>
-    </>
+        </>
+      )}
+    </section>
+  );
+
+  const fpaPage = (
+    <section className="card">
+      <h2>FP&A investigate</h2>
+      <p className="muted">Narrative only — never books forecasts or changes decisions.</p>
+      <form
+        className="form"
+        onSubmit={async (e) => {
+          e.preventDefault();
+          setFpaBusy(true);
+          setFpaError(null);
+          setFpaResult(null);
+          try {
+            setFpaResult(await api.fpaInvestigate(fpaForm));
+          } catch (err) {
+            setFpaError(err instanceof Error ? err.message : String(err));
+          } finally {
+            setFpaBusy(false);
+          }
+        }}
+      >
+        <label>
+          Metric
+          <input
+            value={fpaForm.metric_name}
+            onChange={(e) => setFpaForm({ ...fpaForm, metric_name: e.target.value })}
+          />
+        </label>
+        <label>
+          Actual
+          <input
+            type="number"
+            step="0.001"
+            value={fpaForm.actual}
+            onChange={(e) => setFpaForm({ ...fpaForm, actual: Number(e.target.value) })}
+          />
+        </label>
+        <label>
+          Plan
+          <input
+            type="number"
+            step="0.001"
+            value={fpaForm.plan}
+            onChange={(e) => setFpaForm({ ...fpaForm, plan: Number(e.target.value) })}
+          />
+        </label>
+        <label>
+          Period
+          <input
+            value={fpaForm.period}
+            onChange={(e) => setFpaForm({ ...fpaForm, period: e.target.value })}
+          />
+        </label>
+        <button type="submit" disabled={fpaBusy}>
+          {fpaBusy ? "Investigating…" : "Investigate variance"}
+        </button>
+      </form>
+      {fpaError && <p className="error">{fpaError}</p>}
+      {fpaResult && (
+        <div className="result">
+          <p>{fpaResult.summary}</p>
+          <p className="muted">
+            {fpaResult.grounding} · {fpaResult.model}
+          </p>
+        </div>
+      )}
+    </section>
   );
 
   return (
-    <div className="layout">
-      <header>
-        <h1>Nexus Decision Platform</h1>
-        <p className="muted">Governed credit decisioning · API: {health}</p>
+    <div className="shell">
+      <header className="topbar">
+        <div className="brand">
+          <h1>Nexus Decision Platform</h1>
+          <p>Governed credit decisioning · API {health}</p>
+        </div>
         <nav className="nav">
-          <Link to="/">Decisioning</Link>
-          <Link to="/champion">Champion</Link>
+          <Link className={location.pathname === "/" ? "active" : ""} to="/">
+            Decisioning
+          </Link>
+          <Link
+            className={location.pathname === "/champion" ? "active" : ""}
+            to="/champion"
+          >
+            Champion
+          </Link>
+          <Link className={location.pathname === "/fpa" ? "active" : ""} to="/fpa">
+            FP&A
+          </Link>
         </nav>
       </header>
 
       <Routes>
         <Route path="/" element={decisioning} />
-        <Route path="/champion" element={championCard} />
+        <Route path="/champion" element={championPage} />
+        <Route path="/fpa" element={fpaPage} />
       </Routes>
     </div>
   );

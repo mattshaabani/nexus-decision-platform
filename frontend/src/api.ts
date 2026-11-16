@@ -23,6 +23,10 @@ export type ScoreResponse = {
   probability: number;
   outcome: string;
   reason_codes: string[];
+  lgd?: number;
+  ead?: number;
+  expected_loss?: number;
+  policy_version?: string;
 };
 
 export type Champion = {
@@ -75,6 +79,7 @@ export const api = {
     income: number;
     age: number;
     utilisation: number;
+    ead?: number;
   }) =>
     request<ScoreResponse>("/score", {
       method: "POST",
