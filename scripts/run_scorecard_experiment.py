@@ -20,14 +20,17 @@ from nexus.adapters.config_loader import load_gate_thresholds
 from nexus.adapters.mlflow_registry import log_scorecard_run, start_run
 from nexus.adapters.sqlite_decision_store import SqliteDecisionStore
 from nexus.application.promote import evaluate_challenger, promote_if_passed
-from nexus.domain.evaluation import evaluate_predictions, out_of_time_split
+from nexus.domain.evaluation import (
+    bootstrap_gini_person_clustered,
+    evaluate_predictions,
+    out_of_time_split,
+    person_split_overlap,
+)
 from nexus.domain.fairness import four_fifths_and_eo
 from nexus.domain.model_card import build_model_card, render_model_card_markdown
 from nexus.domain.models import Decision, DecisionOutcome
 from nexus.domain.monitoring import monitor_scores
 from nexus.domain.scorecard import fit_scorecard
-from nexus.domain.evaluation import person_split_overlap
-from nexus.domain.evaluation import bootstrap_gini_person_clustered
 
 
 def make_synthetic(n: int = 3000, seed: int = 42, n_persons: int = 1000) -> pd.DataFrame:

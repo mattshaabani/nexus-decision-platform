@@ -16,6 +16,8 @@ def test_four_fifths_balanced():
     assert r.eo_gap == 0.0
     assert r.n_persons_a == 2
     assert r.n_persons_b == 2
+    assert not r.reliable
+    assert "below minimum" in r.note
 
 
 def test_four_fifths_imbalanced():

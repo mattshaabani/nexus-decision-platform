@@ -144,7 +144,13 @@ def bootstrap_gini_person_clustered(
         sample_persons = rng.choice(persons, size=len(persons), replace=True)
         mask = np.isin(person_ids, sample_persons)
         # weight rows by how often their person was drawn
-        counts = {p: c for p, c in zip(*np.unique(sample_persons, return_counts=True))}
+        counts = {
+            p: c
+            for p, c in zip(
+                *np.unique(sample_persons, return_counts=True),
+                strict=True,
+            )
+        }
         idx = np.where(mask)[0]
         if len(idx) == 0:
             continue
@@ -200,7 +206,13 @@ def paired_gini_diff_bootstrap(
     deltas: list[float] = []
     for _ in range(n_boot):
         sample_persons = rng.choice(persons, size=len(persons), replace=True)
-        counts = {p: c for p, c in zip(*np.unique(sample_persons, return_counts=True))}
+        counts = {
+            p: c
+            for p, c in zip(
+                *np.unique(sample_persons, return_counts=True),
+                strict=True,
+            )
+        }
         idx = np.where(np.isin(person_ids, sample_persons))[0]
         if len(idx) == 0:
             continue

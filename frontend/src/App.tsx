@@ -2,6 +2,8 @@ import { useEffect, useState } from "react";
 import { Link, Route, Routes, useLocation } from "react-router-dom";
 import { api } from "./api";
 import type { Champion, ExplainResponse, FPAResponse, ScoreResponse } from "./api";
+import DecisionDetailPage from "./pages/DecisionDetail";
+import MonitoringPage from "./pages/Monitoring";
 import "./App.css";
 
 function outcomeClass(outcome: string): string {
@@ -138,81 +140,84 @@ export default function App() {
             </p>
             <p className="muted mono">id {result.decision_id}</p>
             <p>Reasons: {result.reason_codes.join(", ") || "—"}</p>
-            {"expected_loss" in result && (
+            {"expected_loss" in result && result.expected_loss != null && (
               <p className="muted">
-                EL ≈ {Number((result as ScoreResponse & { expected_loss?: number }).expected_loss).toFixed(2)} ·{" "}
-                {(result as ScoreResponse & { policy_version?: string }).policy_version}
+                EL ≈ {Number(result.expected_loss).toFixed(2)}
+                {result.policy_version ? ` · ${result.policy_version}` : ""}
               </p>
             )}
+            <p>
+              <Link to={`/decisions/${result.decision_id}`}>
+                Open decision detail →
+              </Link>
+            </p>
           </div>
         )}
       </section>
 
-      <div style={{ display: "grid", gap: "1rem" }}>
-        <section className="card">
-          <h2>Lookup & explain</h2>
-          <form
-            className="form"
-            onSubmit={async (e) => {
-              e.preventDefault();
-              setLookupError(null);
-              setLookup(null);
-              try {
-                setLookup(await api.decision(lookupId.trim()));
-              } catch (err) {
-                setLookupError(err instanceof Error ? err.message : String(err));
-              }
-            }}
-          >
-            <label>
-              Decision ID
-              <input
-                value={lookupId}
-                onChange={(e) => setLookupId(e.target.value)}
-                placeholder="from score result"
-              />
-            </label>
-            <button type="submit" className="secondary">
-              Lookup
-            </button>
-          </form>
-          {lookupError && <p className="error">{lookupError}</p>}
-          {lookup && (
-            <pre className="result mono">{JSON.stringify(lookup, null, 2)}</pre>
-          )}
-          <button
-            type="button"
-            className="secondary"
-            style={{ marginTop: "0.75rem" }}
-            disabled={explainBusy || !lookupId.trim()}
-            onClick={async () => {
-              setExplainBusy(true);
-              setExplainError(null);
-              setExplainText(null);
-              try {
-                setExplainText(
-                  await api.explain(lookupId.trim(), "Why was this decision made?")
-                );
-              } catch (err) {
-                setExplainError(err instanceof Error ? err.message : String(err));
-              } finally {
-                setExplainBusy(false);
-              }
-            }}
-          >
-            {explainBusy ? "Explaining…" : "Explain (grounded)"}
+      <section className="card">
+        <h2>Lookup & explain</h2>
+        <form
+          className="form"
+          onSubmit={async (e) => {
+            e.preventDefault();
+            setLookupError(null);
+            setLookup(null);
+            try {
+              setLookup(await api.decision(lookupId.trim()));
+            } catch (err) {
+              setLookupError(err instanceof Error ? err.message : String(err));
+            }
+          }}
+        >
+          <label>
+            Decision ID
+            <input
+              value={lookupId}
+              onChange={(e) => setLookupId(e.target.value)}
+              placeholder="from score result"
+            />
+          </label>
+          <button type="submit" className="secondary">
+            Lookup
           </button>
-          {explainError && <p className="error">{explainError}</p>}
-          {explainText && (
-            <div className="result">
-              <p>{explainText.explanation}</p>
-              <p className="muted">
-                {explainText.grounding} · {explainText.model}
-              </p>
-            </div>
-          )}
-        </section>
-      </div>
+        </form>
+        {lookupError && <p className="error">{lookupError}</p>}
+        {lookup && (
+          <pre className="result mono">{JSON.stringify(lookup, null, 2)}</pre>
+        )}
+        <button
+          type="button"
+          className="secondary"
+          style={{ marginTop: "0.75rem" }}
+          disabled={explainBusy || !lookupId.trim()}
+          onClick={async () => {
+            setExplainBusy(true);
+            setExplainError(null);
+            setExplainText(null);
+            try {
+              setExplainText(
+                await api.explain(lookupId.trim(), "Why was this decision made?")
+              );
+            } catch (err) {
+              setExplainError(err instanceof Error ? err.message : String(err));
+            } finally {
+              setExplainBusy(false);
+            }
+          }}
+        >
+          {explainBusy ? "Explaining…" : "Explain (grounded)"}
+        </button>
+        {explainError && <p className="error">{explainError}</p>}
+        {explainText && (
+          <div className="result">
+            <p>{explainText.explanation}</p>
+            <p className="muted">
+              {explainText.grounding} · {explainText.model}
+            </p>
+          </div>
+        )}
+      </section>
     </div>
   );
 
@@ -229,7 +234,9 @@ export default function App() {
             {Object.entries(champion.metrics).map(([k, v]) => (
               <div className="metric" key={k}>
                 <div className="k">{k}</div>
-                <div className="v">{typeof v === "number" ? v.toFixed(4) : String(v)}</div>
+                <div className="v">
+                  {typeof v === "number" ? v.toFixed(4) : String(v)}
+                </div>
               </div>
             ))}
           </div>
@@ -241,7 +248,9 @@ export default function App() {
   const fpaPage = (
     <section className="card">
       <h2>FP&A investigate</h2>
-      <p className="muted">Narrative only — never books forecasts or changes decisions.</p>
+      <p className="muted">
+        Narrative only — never books forecasts or changes decisions.
+      </p>
       <form
         className="form"
         onSubmit={async (e) => {
@@ -262,7 +271,9 @@ export default function App() {
           Metric
           <input
             value={fpaForm.metric_name}
-            onChange={(e) => setFpaForm({ ...fpaForm, metric_name: e.target.value })}
+            onChange={(e) =>
+              setFpaForm({ ...fpaForm, metric_name: e.target.value })
+            }
           />
         </label>
         <label>
@@ -271,7 +282,9 @@ export default function App() {
             type="number"
             step="0.001"
             value={fpaForm.actual}
-            onChange={(e) => setFpaForm({ ...fpaForm, actual: Number(e.target.value) })}
+            onChange={(e) =>
+              setFpaForm({ ...fpaForm, actual: Number(e.target.value) })
+            }
           />
         </label>
         <label>
@@ -280,14 +293,18 @@ export default function App() {
             type="number"
             step="0.001"
             value={fpaForm.plan}
-            onChange={(e) => setFpaForm({ ...fpaForm, plan: Number(e.target.value) })}
+            onChange={(e) =>
+              setFpaForm({ ...fpaForm, plan: Number(e.target.value) })
+            }
           />
         </label>
         <label>
           Period
           <input
             value={fpaForm.period}
-            onChange={(e) => setFpaForm({ ...fpaForm, period: e.target.value })}
+            onChange={(e) =>
+              setFpaForm({ ...fpaForm, period: e.target.value })
+            }
           />
         </label>
         <button type="submit" disabled={fpaBusy}>
@@ -323,6 +340,12 @@ export default function App() {
           >
             Champion
           </Link>
+          <Link
+            className={location.pathname === "/monitoring" ? "active" : ""}
+            to="/monitoring"
+          >
+            Monitoring
+          </Link>
           <Link className={location.pathname === "/fpa" ? "active" : ""} to="/fpa">
             FP&A
           </Link>
@@ -332,7 +355,9 @@ export default function App() {
       <Routes>
         <Route path="/" element={decisioning} />
         <Route path="/champion" element={championPage} />
+        <Route path="/monitoring" element={<MonitoringPage />} />
         <Route path="/fpa" element={fpaPage} />
+        <Route path="/decisions/:id" element={<DecisionDetailPage />} />
       </Routes>
     </div>
   );

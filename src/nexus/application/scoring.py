@@ -6,7 +6,6 @@ import uuid
 
 import pandas as pd
 
-from nexus.adapters.config_loader import load_policy_config
 from nexus.domain.models import Decision
 from nexus.domain.policy import PolicyConfig, apply_policy
 from nexus.domain.ports import DecisionStorePort
@@ -29,13 +28,7 @@ def score_application(
 
     version = policy_version
     if policy is None:
-        cfg = load_policy_config()
-        policy = PolicyConfig(
-            approve_max_pd=float(cfg["approve_max_pd"]),
-            refer_max_pd=float(cfg["refer_max_pd"]),
-            default_lgd=float(cfg["default_lgd"]),
-        )
-        version = str(cfg["policy_version"])
+        policy = PolicyConfig()
 
     pol = apply_policy(
         result.probability,

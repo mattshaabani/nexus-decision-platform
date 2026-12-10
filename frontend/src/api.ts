@@ -66,6 +66,24 @@ export type FPAResponse = {
   grounding: string;
 };
 
+
+export type DecisionDetail = {
+  decision_id: string;
+  person_id: string;
+  model_version: string;
+  score: number;
+  probability: number;
+  outcome: string;
+  reason_codes: string[];
+  features?: Record<string, number>;
+  lgd?: number;
+  ead?: number;
+  expected_loss?: number;
+  policy_version?: string;
+  override?: boolean;
+  created_at?: string;
+};
+
 export const api = {
   health: () => request<{ status: string; version: string }>("/health"),
   champion: () => request<Champion>("/champion"),
@@ -86,7 +104,12 @@ export const api = {
       body: JSON.stringify(body),
     }),
   decision: (id: string) =>
-    request<Record<string, unknown>>(`/decisions/${encodeURIComponent(id)}`),
+    request<DecisionDetail>(`/decisions/${encodeURIComponent(id)}`),
+  replay: (id: string) =>
+    request<Record<string, unknown>>(
+      `/decisions/${encodeURIComponent(id)}/replay`,
+      { method: "POST" }
+    ),
 
   fpaInvestigate: (body: {
     metric_name: string;

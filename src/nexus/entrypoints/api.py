@@ -12,15 +12,17 @@ from pydantic import BaseModel, Field
 
 from nexus import __version__
 from nexus.adapters.champion_store import ChampionStore
+from nexus.adapters.config_loader import load_policy_config
 from nexus.adapters.llm_echo import InMemoryCache, build_default_llm
 from nexus.adapters.policy_retriever import MarkdownPolicyRetriever
 from nexus.adapters.sqlite_agent_audit import SqliteAgentAuditStore
 from nexus.adapters.sqlite_decision_store import SqliteDecisionStore
 from nexus.application.fpa_investigate import investigate_variance
+from nexus.application.replay import replay_decision
 from nexus.application.scoring import score_application
 from nexus.domain.llm_gateway import LLMMessage, LLMRequest
+from nexus.domain.policy import PolicyConfig
 from nexus.domain.scorecard.scorecard import Scorecard
-from nexus.application.replay import replay_decision
 
 app = FastAPI(
     title="Nexus Decision Platform",
@@ -145,6 +147,7 @@ def get_decision(decision_id: str) -> dict:
 def score(req: ScoreRequest) -> ScoreResponse:
     path, version = _resolve_scorecard_path()
     sc = _load_scorecard()
+    policy_config = load_policy_config()
     decision = score_application(
         sc,
         {
@@ -155,6 +158,12 @@ def score(req: ScoreRequest) -> ScoreResponse:
         person_id=req.person_id,
         model_version=version,
         ead=req.ead,
+        policy=PolicyConfig(
+            approve_max_pd=float(policy_config["approve_max_pd"]),
+            refer_max_pd=float(policy_config["refer_max_pd"]),
+            default_lgd=float(policy_config["default_lgd"]),
+        ),
+        policy_version=str(policy_config["policy_version"]),
         store=_store,
     )
     return ScoreResponse(

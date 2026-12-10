@@ -28,9 +28,11 @@ def main() -> int:
     print("\n[B] Score a single application (product path)")
     import pickle
 
+    from nexus.adapters.config_loader import load_policy_config
     from nexus.adapters.sqlite_decision_store import SqliteDecisionStore
     from nexus.application.scoring import score_application
     from nexus.domain.models import DecisionOutcome
+    from nexus.domain.policy import PolicyConfig
 
     pkl = ROOT / "artifacts" / "scorecard_scorecard-v0.1.0.pkl"
     if not pkl.exists():
@@ -40,11 +42,18 @@ def main() -> int:
         sc = pickle.load(f)
 
     store = SqliteDecisionStore(ROOT / "artifacts" / "decisions.db")
+    policy_config = load_policy_config()
     decision = score_application(
         sc,
         {"income": 62000, "age": 38, "utilisation": 0.28},
         person_id="demo-investor-1",
         model_version="scorecard-v0.1.0",
+        policy=PolicyConfig(
+            approve_max_pd=float(policy_config["approve_max_pd"]),
+            refer_max_pd=float(policy_config["refer_max_pd"]),
+            default_lgd=float(policy_config["default_lgd"]),
+        ),
+        policy_version=str(policy_config["policy_version"]),
         store=store,
     )
     print(
