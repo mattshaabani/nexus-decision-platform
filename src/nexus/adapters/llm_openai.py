@@ -18,6 +18,8 @@ from nexus.domain.llm_gateway import (
 class OpenAICompatibleLLM:
     """Uses the official openai package if installed and key is present."""
 
+    provider = "openai-compatible"
+
     def __init__(
         self,
         cache: SemanticCachePort | None = None,
@@ -36,6 +38,10 @@ class OpenAICompatibleLLM:
     @property
     def available(self) -> bool:
         return bool(self.api_key)
+
+    @property
+    def mode(self) -> str:
+        return "external-configured" if self.available else "unavailable"
 
     def _client_or_raise(self) -> Any:
         if not self.api_key:

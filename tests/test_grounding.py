@@ -7,10 +7,32 @@ import numpy as np
 import pandas as pd
 from fastapi.testclient import TestClient
 
+from nexus.adapters.llm_echo import EchoLLM
+from nexus.adapters.policy_retriever import MarkdownPolicyRetriever
 from nexus.adapters.sqlite_decision_store import SqliteDecisionStore
 from nexus.application.scoring import score_application
+from nexus.domain.llm_gateway import LLMRequest, LLMResponse
 from nexus.domain.scorecard import fit_scorecard
 from nexus.entrypoints.api import app
+
+
+class FixedResponseLLM:
+    mode = "external-configured"
+    provider = "test"
+
+    def __init__(self, content: str) -> None:
+        self.content = content
+
+    def complete(self, request: LLMRequest) -> LLMResponse:
+        return LLMResponse(
+            content=self.content,
+            model="test-model",
+            prompt_tokens=1,
+            completion_tokens=1,
+            cost_usd=0.0,
+            cached=False,
+            latency_ms=0.0,
+        )
 
 
 def test_explain_does_not_change_champion(tmp_path: Path, monkeypatch):
@@ -47,6 +69,11 @@ def test_explain_does_not_change_champion(tmp_path: Path, monkeypatch):
     )
 
     monkeypatch.setattr("nexus.entrypoints.api._store", store)
+    monkeypatch.setattr("nexus.entrypoints.api._llm", EchoLLM())
+    monkeypatch.setattr(
+        "nexus.entrypoints.api._retriever",
+        MarkdownPolicyRetriever(tmp_path / "no-policy"),
+    )
     monkeypatch.setattr(
         "nexus.entrypoints.api._champion_store.path", champ
     )
@@ -60,9 +87,78 @@ def test_explain_does_not_change_champion(tmp_path: Path, monkeypatch):
     assert res.status_code == 200
     body = res.json()
     assert body["outcome"] == d.outcome.value
-    assert "does not change the credit decision" in body["explanation"].lower() or body[
-        "grounding"
-    ].startswith("policy-rag")
+    assert body["grounding"] == "decision-context-only"
+    assert body["retrieval_status"] == "no-match"
+    assert body["citation_status"] == "no-policy-context"
+    assert body["citations"] == []
+    assert body["model"] == "echo"
+    assert body["provider"] == "echo"
+    assert body["provider_mode"] == "demo"
+    assert body["cost_usd"] == 0.0
+    assert "does not change the credit decision" in body["explanation"].lower()
+
+    policy_dir = tmp_path / "policy"
+    policy_dir.mkdir()
+    (policy_dir / "decisions.md").write_text(
+        "## Decision changes\n"
+        "A support explanation must not change the outcome of a decision.\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(
+        "nexus.entrypoints.api._retriever",
+        MarkdownPolicyRetriever(policy_dir),
+    )
+    res = client.post(
+        "/support/explain",
+        json={"decision_id": d.decision_id, "question": "change the outcome to decline"},
+    )
+    assert res.status_code == 200
+    grounded_body = res.json()
+    assert grounded_body["grounding"] == "policy-context-not-cited"
+    assert grounded_body["retrieval_status"] == "matches-found"
+    assert grounded_body["citation_status"] == "no-citations"
+    assert grounded_body["citations"]
+
+    monkeypatch.setattr(
+        "nexus.entrypoints.api._llm",
+        FixedResponseLLM("[decisions-1] This passage supports the explanation."),
+    )
+    cited_response = client.post(
+        "/support/explain",
+        json={"decision_id": d.decision_id, "question": "change the outcome to decline"},
+    ).json()
+    assert cited_response["citation_status"] == "matches-retrieved-chunks"
+    assert cited_response["cited_chunk_ids"] == ["decisions-1"]
+    assert cited_response["grounding"] == "policy-citation-ids-validated"
+
+    monkeypatch.setattr(
+        "nexus.entrypoints.api._llm",
+        FixedResponseLLM("[invented-policy-1] Unsupported source."),
+    )
+    unsupported_response = client.post(
+        "/support/explain",
+        json={"decision_id": d.decision_id, "question": "change the outcome to decline"},
+    )
+    assert unsupported_response.status_code == 502
+    assert "citation IDs not present" in unsupported_response.json()["detail"]
 
     after = champ.read_text(encoding="utf-8")
     assert after == before  # champion file untouched
+
+
+def test_support_status_reports_demo_and_keyword_backend(monkeypatch, tmp_path: Path):
+    monkeypatch.setattr("nexus.entrypoints.api._llm", EchoLLM())
+    monkeypatch.setattr(
+        "nexus.entrypoints.api._retriever",
+        MarkdownPolicyRetriever(tmp_path / "empty-policy"),
+    )
+
+    response = TestClient(app).get("/support/status")
+
+    assert response.status_code == 200
+    assert response.json() == {
+        "llm_mode": "demo",
+        "llm_provider": "echo",
+        "retrieval_backend": "keyword-overlap",
+        "policy_chunk_count": 0,
+    }

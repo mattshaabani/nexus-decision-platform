@@ -10,7 +10,6 @@ from nexus.domain.llm_gateway import (
     LLMResponse,
     SemanticCachePort,
     cache_key,
-    estimate_cost_usd,
 )
 
 
@@ -26,7 +25,10 @@ class InMemoryCache:
 
 
 class EchoLLM:
-    """Returns a fixed grounded-style reply; respects cache if provided."""
+    """Returns a fixed demo reply without calling an external model."""
+
+    mode = "demo"
+    provider = "echo"
 
     def __init__(self, cache: SemanticCachePort | None = None) -> None:
         self.cache = cache
@@ -52,20 +54,19 @@ class EchoLLM:
             "",
         )
         content = (
-            "[grounded-echo] This support reply does not change the credit decision. "
+            "Demo response: This support reply does not change the credit decision. "
             f"Query summary: {last_user[:200]}"
         )
-        model = request.model_hint
+        model = "echo"
         prompt_tokens = sum(len(m.content.split()) for m in request.messages)
         completion_tokens = len(content.split())
-        cost = estimate_cost_usd(model, prompt_tokens, completion_tokens)
         latency_ms = (time.perf_counter() - t0) * 1000
         resp = LLMResponse(
             content=content,
             model=model,
             prompt_tokens=prompt_tokens,
             completion_tokens=completion_tokens,
-            cost_usd=cost,
+            cost_usd=0.0,
             cached=False,
             latency_ms=latency_ms,
         )
@@ -77,12 +78,9 @@ class EchoLLM:
 
 def build_default_llm(cache: SemanticCachePort | None = None) -> LLMPort:
     """Prefer OpenAI-compatible if NEXUS_LLM_API_KEY is set; else echo."""
-    try:
-        from nexus.adapters.llm_openai import OpenAICompatibleLLM
+    from nexus.adapters.llm_openai import OpenAICompatibleLLM
 
-        real = OpenAICompatibleLLM(cache)
-        if real.available:
-            return real
-    except Exception:
-        pass
+    real = OpenAICompatibleLLM(cache)
+    if real.available:
+        return real
     return EchoLLM(cache)

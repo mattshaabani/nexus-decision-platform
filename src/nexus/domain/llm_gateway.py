@@ -36,6 +36,12 @@ class LLMResponse:
 
 @runtime_checkable
 class LLMPort(Protocol):
+    @property
+    def mode(self) -> str: ...
+
+    @property
+    def provider(self) -> str: ...
+
     def complete(self, request: LLMRequest) -> LLMResponse: ...
 
 

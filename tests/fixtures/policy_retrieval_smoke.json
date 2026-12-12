@@ -1,0 +1,37 @@
+{
+  "dataset_id": "nexus-policy-retrieval-smoke-v1",
+  "status": "draft-synthetic-unreviewed",
+  "k": 3,
+  "cases": [
+    {
+      "query": "revolving utilisation above 70% leads to stronger adverse reason codes",
+      "language": "en",
+      "relevant_chunk_ids": ["underwriting_basics-1"]
+    },
+    {
+      "query": "documented income and default risk",
+      "language": "en",
+      "relevant_chunk_ids": ["underwriting_basics-2"]
+    },
+    {
+      "query": "authorized underwriter overrides require logged justification",
+      "language": "en",
+      "relevant_chunk_ids": ["adverse_action-4"]
+    },
+    {
+      "query": "LLM support tools do not promote models",
+      "language": "en",
+      "relevant_chunk_ids": ["model_risk-3"]
+    },
+    {
+      "query": "استفاده زیاد از اعتبار گردشی با افزایش ریسک نکول ارتباط دارد",
+      "language": "fa",
+      "relevant_chunk_ids": ["underwriting_basics-1"]
+    },
+    {
+      "query": "درآمد مستند بالاتر عموما ریسک پایین‌تری را نشان می‌دهد",
+      "language": "fa",
+      "relevant_chunk_ids": ["underwriting_basics-2"]
+    }
+  ]
+}

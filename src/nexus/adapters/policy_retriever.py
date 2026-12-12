@@ -3,16 +3,61 @@
 from __future__ import annotations
 
 import re
+import unicodedata
 from pathlib import Path
 
 from nexus.domain.rag import PolicyChunk, RetrievalHit
 
+_SEARCH_TRANSLATION = str.maketrans(
+    {
+        "ك": "ک",
+        "ي": "ی",
+        "ى": "ی",
+        "أ": "ا",
+        "إ": "ا",
+        "آ": "ا",
+        "ٱ": "ا",
+        "ـ": None,
+        "٠": "0",
+        "١": "1",
+        "٢": "2",
+        "٣": "3",
+        "٤": "4",
+        "٥": "5",
+        "٦": "6",
+        "٧": "7",
+        "٨": "8",
+        "٩": "9",
+        "۰": "0",
+        "۱": "1",
+        "۲": "2",
+        "۳": "3",
+        "۴": "4",
+        "۵": "5",
+        "۶": "6",
+        "۷": "7",
+        "۸": "8",
+        "۹": "9",
+    }
+)
+
 
 def _tokenize(text: str) -> set[str]:
-    return {t for t in re.findall(r"[a-z0-9]+", text.lower()) if len(t) > 2}
+    normalized = unicodedata.normalize("NFKC", text).translate(_SEARCH_TRANSLATION)
+    normalized = normalized.replace("\u200c", " ")
+    normalized = "".join(
+        char for char in normalized if unicodedata.category(char) != "Mn"
+    ).casefold()
+    return {
+        token
+        for token in re.findall(r"[^\W_]+", normalized, flags=re.UNICODE)
+        if len(token) > 2
+    }
 
 
 class MarkdownPolicyRetriever:
+    backend = "keyword-overlap"
+
     def __init__(self, root: str | Path = "data/policy") -> None:
         self.root = Path(root)
         self.chunks: list[PolicyChunk] = []
@@ -46,6 +91,8 @@ class MarkdownPolicyRetriever:
                 )
 
     def retrieve(self, query: str, top_k: int = 3) -> list[RetrievalHit]:
+        if top_k <= 0:
+            return []
         q = _tokenize(query)
         if not q or not self.chunks:
             return []
@@ -59,3 +106,6 @@ class MarkdownPolicyRetriever:
                 scored.append(RetrievalHit(chunk=ch, score=float(overlap)))
         scored.sort(key=lambda h: h.score, reverse=True)
         return scored[:top_k]
+
+    def close(self) -> None:
+        pass

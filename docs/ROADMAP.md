@@ -36,13 +36,18 @@
 
 - [x] LLM gateway contracts (routing hint, cache key, cost estimate)
 - [x] Echo adapter + in-memory semantic cache (offline-safe)
-- [x] Policy corpus + markdown retriever
-- [x] Retrieval evaluation harness (recall@k)
-- [x] `POST /support/explain` grounded on decision + policy citations
+- [x] Unicode-aware keyword retriever for Markdown policy files (requires an approved corpus)
+- [x] Retrieval evaluation harness and draft multilingual smoke set (Recall@k, Precision@k, MRR@k, HitRate@k, nDCG@k)
+- [x] `POST /support/explain` with retrieved policy context and citation-ID validation
+- [x] Opt-in Jina embedding backend (mock-verified; no live provider call)
+- [ ] Add approved, versioned policy documents and benchmark Persian retrieval
+- [ ] Select and validate Jina model against human-reviewed Persian relevance set
+- [x] Expose provider mode and validate generated citation IDs
 - [x] Agent turn audit log (prompt hash, tools, citations, cost)
 - [ ] Production LLM adapter (API key via env; still no decision authority)
 - [ ] MCP tool surface for agents (`get_decision`, `get_policy`, `get_model_card`)
-- [ ] Grounding tests: explain path cannot mutate champion / outcomes
+- [x] Test that explanations cannot change outcomes or the champion model
+- [ ] Validate grounding, abstention, and tenant access controls before pilot
 
 ## Phase 4 – FP&A surface + product hardening
 

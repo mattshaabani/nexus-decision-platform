@@ -1,0 +1,114 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-12T11:37:44Z",
+  "title": "Design System: Nexus Decision Platform",
+  "extensions": {
+    "colorMeta": {
+      "ink": {"role":"neutral","displayName":"Deep Ink","canonical":"#172e4b","tonalRamp":["#040b18","#0b223e","#243c5a","#3e5777","#5a7395","#7791b4","#9ebade","#e1f0ff"]},
+      "ink-soft": {"role":"neutral","displayName":"Soft Ink","canonical":"#415a74","tonalRamp":["#040c16","#0b233a","#253c55","#3f5872","#5a748f","#7792ae","#9fbbd8","#e2f0ff"]},
+      "muted": {"role":"neutral","displayName":"Muted Slate","canonical":"#5e7187","tonalRamp":["#050c14","#122335","#2b3c50","#45576c","#60738a","#7d91a8","#a5bad2","#e5f0fc"]},
+      "line": {"role":"neutral","displayName":"Fine Line","canonical":"#d6e0e9","tonalRamp":["#080c0e","#1b2329","#343c43","#4e565e","#6a737b","#879099","#afb9c1","#eaeff4"]},
+      "line-strong": {"role":"neutral","displayName":"Strong Line","canonical":"#bac9d7","tonalRamp":["#070c10","#17232d","#303c47","#4a5763","#667380","#83919e","#abb9c7","#e8f0f7"]},
+      "ground": {"role":"neutral","displayName":"Cool Ground","canonical":"#f4f7fa","tonalRamp":["#0a0b0c","#202224","#383b3d","#535658","#6f7274","#8d8f92","#b5b8ba","#edeff0"]},
+      "surface": {"role":"neutral","displayName":"White Surface","canonical":"#ffffff","tonalRamp":["#0b0b0b","#222222","#3a3a3a","#555555","#717171","#8f8f8f","#b7b7b7","#eeeeee"]},
+      "surface-soft": {"role":"neutral","displayName":"Soft Surface","canonical":"#edf2f6","tonalRamp":["#0a0b0d","#1f2225","#373b3e","#525659","#6e7276","#8b9093","#b3b8bc","#eceff1"]},
+      "navy": {"role":"primary","displayName":"Workspace Navy","canonical":"#173b66","tonalRamp":["#010b1d","#002049","#173b66","#325784","#4e74a3","#6b92c3","#92baee","#dcf1ff"]},
+      "navy-deep": {"role":"primary","displayName":"Deep Navy","canonical":"#122f52","tonalRamp":["#020b1a","#042143","#1e3b5f","#39577d","#54749b","#7192bb","#98bae6","#dff0ff"]},
+      "teal": {"role":"secondary","displayName":"Decision Teal","canonical":"#168078","tonalRamp":["#00110e","#002e29","#004842","#00655d","#1a827a","#42a198","#6ecac1","#cef9f3"]},
+      "teal-dark": {"role":"secondary","displayName":"Action Teal","canonical":"#0e655e","tonalRamp":["#00100e","#002c27","#004741","#09635c","#338078","#539e96","#7cc8bf","#d3f7f2"]},
+      "teal-pale": {"role":"secondary","displayName":"Pale Teal","canonical":"#e5f3f1","tonalRamp":["#080c0c","#1a2423","#323d3c","#4c5856","#687573","#859290","#adbbb9","#e9f0ef"]},
+      "amber": {"role":"tertiary","displayName":"Review Amber","canonical":"#80580c","tonalRamp":["#160700","#3b1700","#563100","#744c00","#926924","#b18745","#dbaf6d","#ffebca"]},
+      "amber-pale": {"role":"tertiary","displayName":"Pale Amber","canonical":"#fbf3dd","tonalRamp":["#0e0b05","#272110","#403a28","#5c5542","#78715e","#968f7b","#bfb7a2","#f2eee3"]},
+      "red": {"role":"error","displayName":"Decline Red","canonical":"#a63d34","tonalRamp":["#210000","#520000","#730306","#932c24","#b54b41","#d7695d","#ff9284","#ffddd4"]},
+      "red-pale": {"role":"error","displayName":"Pale Red","canonical":"#faeae8","tonalRamp":["#0f0a09","#2a1e1d","#433736","#5f5250","#7c6e6c","#9a8b8a","#c3b3b1","#f4eceb"]}
+    },
+    "typographyMeta": {
+      "display": {"displayName":"Persian Display","purpose":"Page and applicant headings."},
+      "body": {"displayName":"Persian Body","purpose":"Explanations, form guidance, and paragraphs."},
+      "label": {"displayName":"Interface Label","purpose":"Controls, navigation, status labels, and metadata."},
+      "data": {"displayName":"Tabular Data","purpose":"Compact table and numeric values."}
+    },
+    "shadows": [
+      {"name":"applicant-panel","value":"0 8px 22px rgba(23, 46, 75, 0.07)","purpose":"Separate the focused applicant form and result from the background."}
+    ],
+    "motion": [
+      {"name":"control-state","value":"140ms ease-out","purpose":"Short hover and state transitions for controls."},
+      {"name":"reduced-motion","value":"prefers-reduced-motion: reduce","purpose":"Disable nonessential transitions and smooth scrolling when requested."}
+    ],
+    "breakpoints": [
+      {"name":"wide","value":"1060px"},
+      {"name":"tablet-nav","value":"820px"},
+      {"name":"mobile","value":"620px"}
+    ]
+  },
+  "components": [
+    {
+      "name":"Primary Button",
+      "kind":"button",
+      "refersTo":"button-primary",
+      "description":"Primary scoring, submission, and next-step action.",
+      "html":"<button class='ds-button-primary'>اجرای تصمیم نمونه</button>",
+      "css":".ds-button-primary { min-height: 40px; padding: 8px 14px; color: #fff; background: var(--teal-dark); border: 1px solid var(--teal-dark); border-radius: 4px; font: 700 12px Tahoma, 'Segoe UI', Arial, sans-serif; cursor: pointer; transition: background-color 140ms ease-out, border-color 140ms ease-out; } .ds-button-primary:hover { background: #0a554f; border-color: #0a554f; } .ds-button-primary:focus-visible { outline: 3px solid #d59a26; outline-offset: 3px; } .ds-button-primary:active { transform: translateY(1px); }"
+    },
+    {
+      "name":"Secondary Button",
+      "kind":"button",
+      "refersTo":"button-secondary",
+      "description":"Secondary navigation and non-destructive actions.",
+      "html":"<button class='ds-button-secondary'>بازگشت</button>",
+      "css":".ds-button-secondary { min-height: 40px; padding: 8px 14px; color: var(--navy); background: #fff; border: 1px solid var(--line-strong); border-radius: 4px; font: 700 12px Tahoma, 'Segoe UI', Arial, sans-serif; cursor: pointer; transition: background-color 140ms ease-out, border-color 140ms ease-out; } .ds-button-secondary:hover { background: #edf3f7; border-color: #8298ad; } .ds-button-secondary:focus-visible { outline: 3px solid #d59a26; outline-offset: 3px; }"
+    },
+    {
+      "name":"Text Field",
+      "kind":"input",
+      "refersTo":"field-text",
+      "description":"Right-to-left labelled field for applicant or provider inputs.",
+      "html":"<label class='ds-field'><span>درآمد ماهانه نمونه</span><input value='55000' /><small>واحد نمونه</small></label>",
+      "css":".ds-field { display: grid; gap: 6px; color: var(--muted); font: 600 12px/1.5 Tahoma, 'Segoe UI', Arial, sans-serif; } .ds-field input { min-width: 0; min-height: 42px; padding: 10px 12px; color: var(--ink); background: #fff; border: 1px solid var(--line-strong); border-radius: 4px; font: 400 15px Tahoma, 'Segoe UI', Arial, sans-serif; } .ds-field input:focus { border-color: var(--teal); outline: 2px solid rgba(22, 128, 120, 0.2); outline-offset: 1px; } .ds-field small { color: var(--ink-soft); font-size: 12px; }"
+    },
+    {
+      "name":"Status Chip",
+      "kind":"chip",
+      "refersTo":"status-chip",
+      "description":"Text-labelled neutral state badge.",
+      "html":"<span class='ds-chip'>محیط نمایشی</span>",
+      "css":".ds-chip { display: inline-flex; min-height: 28px; align-items: center; padding: 4px 9px; color: var(--ink-soft); background: var(--surface-soft); border: 1px solid var(--line); border-radius: 4px; font: 600 12px/1.5 Tahoma, 'Segoe UI', Arial, sans-serif; }"
+    },
+    {
+      "name":"Workspace Panel",
+      "kind":"card",
+      "refersTo":"panel",
+      "description":"Flat, bordered white container for related operational evidence.",
+      "html":"<section class='ds-panel'><h2>درخواست‌های اخیر</h2><p>ردیف‌های نمونه برای نمایش مسیر بررسی</p></section>",
+      "css":".ds-panel { padding: 20px; color: var(--ink); background: #fff; border: 1px solid var(--line); border-radius: 5px; } .ds-panel h2 { margin: 0; font: 700 18px/1.4 Tahoma, 'Segoe UI', Arial, sans-serif; } .ds-panel p { margin: 6px 0 0; color: var(--muted); font: 400 12px/1.7 Tahoma, 'Segoe UI', Arial, sans-serif; }"
+    },
+    {
+      "name":"Active Navigation",
+      "kind":"nav",
+      "refersTo":"active-navigation",
+      "description":"Selected provider workspace section.",
+      "html":"<a class='ds-nav-active' href='#'>نمای کلی</a>",
+      "css":".ds-nav-active { display: flex; min-height: 43px; align-items: center; padding: 8px 11px; color: #fff; background: #0d716a; border: 1px solid #3c9b92; border-radius: 4px; font: 700 12px/1.5 Tahoma, 'Segoe UI', Arial, sans-serif; text-decoration: none; } .ds-nav-active:hover { background: var(--teal-dark); } .ds-nav-active:focus-visible { outline: 3px solid #d59a26; outline-offset: 3px; }"
+    },
+    {
+      "name":"Decision Route",
+      "kind":"custom",
+      "refersTo":"decision-route",
+      "description":"Compact sequence of labelled steps that keeps decision progress explicit.",
+      "html":"<ol class='ds-route'><li class='ds-route-done'><i></i><span>مدل بررسی شد</span></li><li class='ds-route-current'><i></i><span>سیاست اعمال شد</span></li><li><i></i><span>نتیجه</span></li></ol>",
+      "css":".ds-route { display: grid; gap: 0; margin: 0; padding: 0; color: var(--ink); list-style: none; font: 600 12px/1.5 Tahoma, 'Segoe UI', Arial, sans-serif; } .ds-route li { display: flex; align-items: center; gap: 10px; min-height: 38px; } .ds-route i { width: 16px; height: 16px; background: #fff; border: 2px solid var(--line-strong); border-radius: 50%; } .ds-route .ds-route-done i { background: var(--teal); border-color: var(--teal); box-shadow: inset 0 0 0 4px #fff; } .ds-route .ds-route-current i { border: 5px solid var(--teal); box-shadow: 0 0 0 2px var(--teal-pale); } .ds-route .ds-route-current { font-weight: 700; }"
+    }
+  ],
+  "narrative": {
+    "northStar":"Decision Route",
+    "overview":"Nexus is an operational workspace, not a marketing dashboard. Cool light surfaces, a deep navy frame, and restrained status colors make dense decision evidence readable without turning every metric into an alert. Persian-first typography and right-to-left composition are the default; familiar forms, tables, filters, and charts keep provider work predictable.\n\nThe signature route makes a decision's progress and evidence legible as a sequence. Provider operations and the applicant experience share a visual language but remain separate products: the provider sees model, policy, and audit evidence; the applicant sees a concise, clearly simulated journey and plain-language next steps.",
+    "keyCharacteristics":["Cool, low-glare surfaces with crisp borders and restrained elevation.","Navy anchors navigation; teal, amber, and red communicate distinct states.","Dense provider data stays structured; applicant forms remain focused and mobile-ready.","Persian-first, right-to-left layouts with explicit sample and simulation labels."],
+    "rules":[
+      {"name":"The Evidence-First Rule","body":"Color marks state or action; it never substitutes for a decision reason, label, or evidence.","section":"colors"},
+      {"name":"The Legible Label Rule","body":"Keep content-bearing interface labels at 11px or larger; use 12px as the default compact size.","section":"typography"},
+      {"name":"The Quiet Surface Rule","body":"Keep provider panels flat by default; reserve the soft shadow for the applicant task surface.","section":"elevation"}
+    ],
+    "dos":["Do keep Persian-first content and RTL layout consistent across both product experiences.","Do label synthetic values, simulated consent/OTP, and unavailable integrations plainly.","Do distinguish model reasons, policy outcomes, and human-review evidence.","Do preserve keyboard focus visibility and reduced-motion behavior."],
+    "donts":["Don't imply synthetic queue or portfolio data is live customer performance.","Don't imply that applicant identity, SMS, credit-bureau, or purchase-history checks are connected.","Don't use color alone to communicate a decision state.","Don't merge applicant-facing content with provider risk and audit controls."]
+  }
+}

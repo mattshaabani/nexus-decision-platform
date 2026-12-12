@@ -23,7 +23,8 @@ Introduce an **agentic support layer** that is strictly subordinate to the decis
 
 3. **Policy RAG**  
    Hybrid retrieval over policy / product / underwriting documents with a retrieval evaluation harness
-   (recall@k, groundedness) before production use.
+   (Recall@k, Precision@k, MRR@k, HitRate@k, nDCG@k, groundedness) before production use. Provider source,
+   version, and approval must be known before a policy document is treated as authoritative.
 
 4. **Tool interface (MCP-ready)**  
    Agents call tools only: `get_decision`, `get_champion`, `get_policy_chunk`, `get_model_card`.

@@ -1,82 +1,56 @@
-import { useEffect, useState } from "react";
-import {
-  PolarAngleAxis,
-  RadialBar,
-  RadialBarChart,
-  ResponsiveContainer,
-} from "recharts";
-import { api } from "../api";
 import type { Champion } from "../api";
+import { formatNumber } from "../demoData";
 
-export default function MonitoringPage() {
-  const [champion, setChampion] = useState<Champion | null>(null);
-  const [error, setError] = useState<string | null>(null);
+type Props = {
+  champion: Champion | null;
+  error: string | null;
+};
 
-  useEffect(() => {
-    api
-      .champion()
-      .then(setChampion)
-      .catch((e) => setError(e.message));
-  }, []);
+const metricLabels: Record<string, string> = {
+  gini: "قدرت تفکیک · Gini",
+  brier: "خطای احتمالات · Brier",
+  psi: "پایداری توزیع · PSI",
+  four_fifths_ratio: "نسبت چهارپنجم",
+  eo_gap: "فاصله برابری فرصت",
+};
 
-  const metrics = champion
-    ? Object.entries(champion.metrics).map(([name, value]) => ({
-        name,
-        value: typeof value === "number" ? value : 0,
-        fill: name.includes("gap") || name === "brier" || name === "psi"
-          ? "#5b8cff"
-          : "#3dd6c6",
-      }))
-    : [];
-
+export default function MonitoringPage({ champion, error }: Props) {
   return (
-    <div style={{ display: "grid", gap: "1rem" }}>
-      <section className="card">
-        <h2>Monitoring overview</h2>
-        <p className="muted">
-          Live champion metrics (gate / fairness / stability). Full delayed-label
-          panels come later.
-        </p>
-        {error && <p className="error">{error}</p>}
-        {champion && (
-          <p>
-            Champion <strong>{champion.model_version}</strong>
-          </p>
-        )}
-        <div className="metrics">
-          {metrics.map((m) => (
-            <div className="metric" key={m.name}>
-              <div className="k">{m.name}</div>
-              <div className="v">{m.value.toFixed(4)}</div>
-            </div>
-          ))}
+    <div className="page-stack">
+      <section className="page-heading">
+        <div>
+          <h1>پایش مدل</h1>
+          <p>شاخص‌های موجود برای نسخه ثبت‌شده در ارزیابی محلی</p>
         </div>
+        <span className="status-pill neutral">نمایش داده مصنوعی</span>
       </section>
-
-      {metrics.length > 0 && (
-        <section className="card">
-          <h2>Metric profile</h2>
-          <div style={{ width: "100%", height: 280 }}>
-            <ResponsiveContainer>
-              <RadialBarChart
-                innerRadius="20%"
-                outerRadius="100%"
-                data={metrics.map((m) => ({
-                  ...m,
-                  // scale for display only
-                  value: Math.min(Math.abs(m.value) * (m.name === "gini" ? 100 : 100), 100),
-                }))}
-                startAngle={180}
-                endAngle={0}
-              >
-                <PolarAngleAxis type="number" domain={[0, 100]} tick={false} />
-                <RadialBar dataKey="value" background cornerRadius={6} />
-              </RadialBarChart>
-            </ResponsiveContainer>
+      <div className="demo-banner" role="note">
+        این نسخه API زنده پایش رانشی یا برچسب‌های دیررس ندارد. شاخص‌ها تصویر وضعیت لحظه‌ای عملیاتی نیستند.
+      </div>
+      {error && <p className="inline-error" role="alert">دریافت شاخص‌ها ناموفق بود: {error}</p>}
+      {!champion && !error && <p className="loading-state">در حال دریافت شاخص‌های مدل…</p>}
+      {champion && (
+        <section className="workspace-panel">
+          <div className="section-heading">
+            <div>
+              <h2>وضعیت نسخه {champion.model_version}</h2>
+              <p>مقادیر اصلی هر شاخص جداگانه نمایش داده می‌شود و با هم مقایسه نشده‌اند.</p>
+            </div>
           </div>
-          <p className="muted">Radial view is normalized for visual comparison, not raw units.</p>
+          <div className="metric-table">
+            {Object.entries(champion.metrics).map(([name, value]) => (
+              <div className="metric-row" key={name}>
+                <span>{metricLabels[name] ?? name}</span>
+                <strong dir="ltr">{formatNumber(value, 4)}</strong>
+                <span className="metric-source-note">ارزیابی محلی</span>
+              </div>
+            ))}
+          </div>
+          <p className="footnote">
+            برای پایش تولیدی باید منبع داده، دوره ارزیابی، حد آستانه و تاریخ آخرین به‌روزرسانی به اتصال واقعی افزوده شود.
+          </p>
         </section>
       )}
     </div>
   );
-} 
+}
