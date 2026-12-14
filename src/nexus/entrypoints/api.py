@@ -2,14 +2,19 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
+import math
 import pickle
 import re
 import uuid
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
+import numpy as np
+import pandas as pd
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
@@ -27,6 +32,7 @@ from nexus.application.scoring import score_application
 from nexus.domain.llm_gateway import LLMMessage, LLMRequest
 from nexus.domain.policy import PolicyConfig
 from nexus.domain.scorecard.scorecard import Scorecard
+from nexus.domain.uci_credit_benchmark import RAW_FEATURES, engineer_features
 
 
 @asynccontextmanager
@@ -55,6 +61,8 @@ app.add_middleware(
 
 SCORECARD_PATH = Path("artifacts/scorecard_scorecard-v0.1.0.pkl")
 MODEL_VERSION = "scorecard-v0.1.0"
+BENCHMARK_DIR = Path("artifacts/research/uci-credit-card-clients")
+BENCHMARK_SUMMARY_PATH = BENCHMARK_DIR / "summary.json"
 _store = SqliteDecisionStore("artifacts/decisions.db")
 _llm_cache = InMemoryCache()
 _llm = build_default_llm(_llm_cache)
@@ -110,6 +118,11 @@ class ScoreResponse(BaseModel):
     ead: float
     expected_loss: float
     policy_version: str
+
+
+class ResearchBenchmarkScoreRequest(BaseModel):
+    model_key: Literal["woe_scorecard", "hist_gradient_boosting"]
+    features: dict[str, float]
 
 
 @app.get("/health")
@@ -203,6 +216,111 @@ def score(req: ScoreRequest) -> ScoreResponse:
         expected_loss=decision.expected_loss,
         policy_version=decision.policy_version,
     )
+
+
+def _read_research_benchmark() -> dict[str, Any]:
+    if not BENCHMARK_SUMMARY_PATH.is_file():
+        raise HTTPException(
+            status_code=503,
+            detail="Research benchmark is not trained. Run scripts/run_uci_credit_experiment.py.",
+        )
+    try:
+        summary = json.loads(BENCHMARK_SUMMARY_PATH.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise HTTPException(
+            status_code=503,
+            detail="Research benchmark metadata is invalid",
+        ) from exc
+    if not isinstance(summary, dict) or summary.get("research_only") is not True:
+        raise HTTPException(status_code=503, detail="Research benchmark metadata is invalid")
+    return summary
+
+
+def _load_research_benchmark_model(
+    model_key: str,
+    summary: dict[str, Any],
+) -> tuple[Any, str]:
+    models = summary.get("models")
+    entry = models.get(model_key) if isinstance(models, dict) else None
+    if not isinstance(entry, dict):
+        raise HTTPException(status_code=404, detail="Research model is not registered")
+    artifact_name = entry.get("artifact")
+    if not isinstance(artifact_name, str) or Path(artifact_name).name != artifact_name:
+        raise HTTPException(status_code=503, detail="Research model artifact path is invalid")
+    artifact_path = BENCHMARK_DIR / artifact_name
+    try:
+        artifact = artifact_path.read_bytes()
+    except OSError as exc:
+        raise HTTPException(
+            status_code=503,
+            detail="Research model artifact is unavailable",
+        ) from exc
+    expected_hash = entry.get("artifact_sha256")
+    if not isinstance(expected_hash, str) or hashlib.sha256(artifact).hexdigest() != expected_hash:
+        raise HTTPException(status_code=503, detail="Research model artifact checksum mismatch")
+    try:
+        model = pickle.loads(artifact)
+    except (
+        pickle.UnpicklingError,
+        EOFError,
+        AttributeError,
+        ImportError,
+        ModuleNotFoundError,
+    ) as exc:
+        raise HTTPException(
+            status_code=503,
+            detail="Research model artifact could not be loaded",
+        ) from exc
+    model_version = entry.get("model_version")
+    if not isinstance(model_version, str) or not model_version:
+        raise HTTPException(status_code=503, detail="Research model version is invalid")
+    return model, model_version
+
+
+@app.get("/research/credit-benchmark")
+def get_research_credit_benchmark() -> dict[str, Any]:
+    return _read_research_benchmark()
+
+
+@app.post("/research/credit-benchmark/score")
+def score_research_credit_benchmark(req: ResearchBenchmarkScoreRequest) -> dict[str, Any]:
+    summary = _read_research_benchmark()
+    required_features = set(RAW_FEATURES)
+    received_features = set(req.features)
+    missing = sorted(required_features - received_features)
+    unexpected = sorted(received_features - required_features)
+    if missing or unexpected:
+        raise HTTPException(
+            status_code=422,
+            detail={"missing_features": missing, "unexpected_features": unexpected},
+        )
+    if any(not math.isfinite(value) for value in req.features.values()):
+        raise HTTPException(status_code=422, detail="All benchmark features must be finite")
+
+    raw_features = pd.DataFrame([{name: req.features[name] for name in RAW_FEATURES}])
+    model_features = engineer_features(raw_features)
+    if not np.isfinite(model_features.to_numpy(dtype=float)).all():
+        raise HTTPException(status_code=422, detail="Engineered benchmark features must be finite")
+
+    model, model_version = _load_research_benchmark_model(req.model_key, summary)
+    if req.model_key == "woe_scorecard":
+        probability = float(model.predict_proba(model_features)[0])
+    else:
+        probability = float(model.predict_proba(model_features)[0, 1])
+    if not math.isfinite(probability) or not 0 <= probability <= 1:
+        raise HTTPException(
+            status_code=503,
+            detail="Research model returned an invalid probability",
+        )
+
+    return {
+        "research_only": True,
+        "decision_created": False,
+        "model_key": req.model_key,
+        "model_version": model_version,
+        "probability": probability,
+        "target_description": summary["target_description"],
+    }
 
 
 class FPARequest(BaseModel):

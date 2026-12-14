@@ -2,8 +2,10 @@
 
 import numpy as np
 import pandas as pd
+from scipy.special import expit
 
 from nexus.domain.scorecard import fit_scorecard, fit_woe_bins
+from nexus.domain.scorecard.scorecard import _fit_sign_constrained_logistic
 
 
 def _synthetic_data(n: int = 500, seed: int = 42) -> pd.DataFrame:
@@ -43,3 +45,16 @@ def test_fit_scorecard_runs():
     one = sc.score_one(df.iloc[0])
     assert isinstance(one.score, float)
     assert len(one.reason_codes) <= 3
+
+
+def test_constrained_logistic_fits_at_boundary_instead_of_clipping():
+    x = np.linspace(-2, 2, 400)
+    y = (expit(-0.4 + 1.2 * x) > 0.5).astype(int)
+    X = np.column_stack((x, -x))
+
+    coefficients, intercept = _fit_sign_constrained_logistic(X, y, C=1.0)
+    probabilities = expit(X @ coefficients + intercept)
+
+    assert coefficients[0] > 0
+    assert coefficients[1] == 0
+    assert abs(probabilities.mean() - y.mean()) < 1e-3

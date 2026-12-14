@@ -82,11 +82,23 @@ Do not treat this report as approval to export applicant information or to call 
 
 The product documentation correctly identifies the experience as a local demonstration with synthetic data and no live customer or provider connector ([`PRODUCT.md`](../PRODUCT.md)). The scorecard experiment ([`run_scorecard_experiment.py`](../scripts/run_scorecard_experiment.py)) generates synthetic records and labels using a hand-authored formula; it does not learn from observed repayment performance. It uses three synthetic features (`income`, `age`, and `utilisation`) and intentionally introduces a protected-group effect for fairness testing. This is useful for exercising evaluation and governance code, but **not** evidence of predictive power or fair real-world decisions.
 
-The current experiment also has evaluation limitations to resolve before real validation:
+A separate public-data benchmark is available through [`run_uci_credit_experiment.py`](../scripts/run_uci_credit_experiment.py). It uses the UCI [Default of Credit Card Clients](https://archive.ics.uci.edu/dataset/350/default+of+credit+card+clients) dataset (30,000 Taiwanese credit-card clients; target is default payment next month; CC BY 4.0). The raw workbook is stored locally under the ignored `data/research/uci-credit-card-clients/` directory and is not committed. Reproduce the local experiment after downloading the UCI workbook with `conda activate nexus` followed by `python scripts/run_uci_credit_experiment.py`. MLflow tracking is local-only in `artifacts/research/mlflow.db`; the run records the dataset hash and attribution, split, features, validation/test metrics, model artifacts, and a 95% person-bootstrap Gini interval.
+
+On Windows PowerShell, download and extract it from the official UCI archive:
+
+```powershell
+New-Item -ItemType Directory -Force data\research\uci-credit-card-clients
+curl.exe -L "https://archive.ics.uci.edu/static/public/350/default+of+credit+card+clients.zip" -o data\research\uci-credit-card-clients\default-credit-card-clients.zip
+Expand-Archive data\research\uci-credit-card-clients\default-credit-card-clients.zip -DestinationPath data\research\uci-credit-card-clients
+```
+
+The benchmark excludes ID, age, education, marital status, and sex from model inputs; sex is used only for a descriptive subgroup audit. It compares a WoE scorecard with a histogram gradient-boosting classifier, using a constant-prevalence baseline, 60/20/20 stratified train/validation/test splits, and six-month repayment-derived features. On the fixed seed-42 split, the selected gradient-boosting model has test Gini 0.5590 and Brier 0.1349, versus 0.5055/0.1437 for the scorecard and 0.0000/0.1723 for the constant baseline. The selected-model test Gini 95% person-bootstrap interval is [0.5326, 0.5894] (200 replicates). These are reproducible public-benchmark metrics, not evidence that the model transfers to Iran or BNPL. The dataset has no application-time cohort suitable for temporal validation, and no provider economics or operational cutoff is defined.
+
+The synthetic experiment still has evaluation limitations to resolve before real validation:
 
 - Synthetic observations can include the same person across temporal splits; person overlap is reported but the cohorts are not made disjoint by person.
 - The target label is generated from the same synthetic rules that create the data, not a matured repayment outcome.
-- The scorecard fits logistic regression and clips negative coefficients after fitting while retaining the fitted intercept. Validate whether this produces a coherent, calibrated model; if monotonic constraints are required, fit under those constraints instead of repairing coefficients after the fact.
+- The scorecard now fits non-negative coefficients under constraints rather than clipping fitted coefficients after the fact; its monotonicity and calibration still need validation on appropriate provider data.
 - Existing promotion thresholds, two-group fairness measures, and a fixed 0.5 approval threshold are scaffolding until justified by provider economics, operating policy, legal review, and representative data.
 
 ### Required sequence for a credible model

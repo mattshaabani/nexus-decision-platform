@@ -833,6 +833,161 @@ select:focus {
   font-size: 12px;
 }
 
+.benchmark-panel {
+  display: grid;
+  gap: 18px;
+}
+
+.benchmark-meta-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.benchmark-meta-grid > div,
+.benchmark-model-card {
+  padding: 14px;
+  background: #f7f9fb;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}
+
+.benchmark-meta-grid > div {
+  display: grid;
+  gap: 6px;
+}
+
+.benchmark-meta-grid span,
+.benchmark-result span {
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.benchmark-meta-grid strong {
+  color: var(--navy);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+
+.benchmark-model-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.benchmark-model-card h3,
+.benchmark-audit h3 {
+  margin: 0;
+  color: var(--navy);
+  font-size: 14px;
+}
+
+.benchmark-model-card > p {
+  margin: 6px 0 12px;
+  color: var(--muted);
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}
+
+.benchmark-model-card dl {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+}
+
+.benchmark-model-card dl > div {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+  font-size: 12px;
+}
+
+.benchmark-model-card dt {
+  color: var(--ink-soft);
+}
+
+.benchmark-model-card dd {
+  margin: 0;
+  color: var(--navy);
+  font-variant-numeric: tabular-nums;
+  font-weight: 700;
+}
+
+.benchmark-method-note,
+.benchmark-run-id,
+.benchmark-result p {
+  margin: 0;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.8;
+  overflow-wrap: anywhere;
+}
+
+.benchmark-runner {
+  display: flex;
+  align-items: flex-end;
+  gap: 12px;
+}
+
+.benchmark-runner label {
+  display: grid;
+  gap: 6px;
+  max-width: 320px;
+  color: var(--ink-soft);
+  font-size: 12px;
+}
+
+.benchmark-runner select {
+  min-height: 40px;
+  padding: 8px 10px;
+  color: var(--ink);
+  background: #fff;
+  border: 1px solid var(--line-strong);
+  border-radius: 4px;
+  font: inherit;
+}
+
+.benchmark-result {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 14px;
+  background: #f1f7f5;
+  border: 1px solid #c8ddd6;
+  border-radius: 6px;
+}
+
+.benchmark-result > div {
+  display: grid;
+  gap: 4px;
+}
+
+.benchmark-result strong {
+  color: var(--navy);
+  font-size: 22px;
+  font-variant-numeric: tabular-nums;
+}
+
+.benchmark-audit {
+  display: grid;
+  gap: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+}
+
+.benchmark-run-id code {
+  font-size: 11px;
+}
+
+.benchmark-run-id a {
+  color: var(--blue);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
 .footnote {
   margin: 16px 0 0;
   line-height: 1.8;
@@ -1694,6 +1849,10 @@ select:focus {
     padding-right: 13px;
     padding-left: 13px;
   }
+
+  .benchmark-model-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }
 
 @media (max-width: 820px) {
@@ -1719,6 +1878,10 @@ select:focus {
     gap: 4px;
     overflow-x: auto;
     padding-top: 7px;
+  }
+
+  .benchmark-model-grid {
+    grid-template-columns: minmax(0, 1fr);
   }
 
   .nav-link {
@@ -1887,6 +2050,24 @@ select:focus {
     grid-template-columns: minmax(0, 1fr) auto;
     gap: 8px;
     padding: 8px 0;
+  }
+
+  .benchmark-meta-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .benchmark-model-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .benchmark-runner,
+  .benchmark-result {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .benchmark-runner label {
+    max-width: none;
   }
 
   .metric-row .metric-source-note {
