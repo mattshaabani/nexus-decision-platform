@@ -1,10 +1,15 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { Link, useParams } from "react-router-dom";
 import { api } from "../api";
-import type { DecisionDetail as DecisionDetailType, ExplainResponse } from "../api";
+import type {
+  DecisionDetail as DecisionDetailType,
+  ExplainResponse,
+  SupportStatus,
+} from "../api";
 import { demoDecisionDetails, formatNumber, outcomeLabel, outcomeTone } from "../demoData";
 
 type EvidenceLayer = "model" | "policy" | "inputs";
+type AgentAction = "replay" | "explain" | null;
 type LoadedDecision = {
   id: string;
   data: DecisionDetailType | null;
@@ -17,7 +22,20 @@ type DecisionActions = {
   explanation: ExplainResponse | null;
   error: string | null;
   busy: boolean;
+  running: AgentAction;
 };
+type LoadedSupportStatus = {
+  id: string;
+  data: SupportStatus | null;
+  error: string | null;
+  loading: boolean;
+};
+
+const suggestedQuestions = [
+  "کدام دلیل‌ها در این تصمیم بیشترین نقش را داشتند؟",
+  "چه شواهد سیاستی به این تصمیم مربوط است؟",
+  "محدودیت‌های این توضیح چیست؟",
+];
 
 function displayTime(value?: string): string {
   if (!value) return "زمان ثبت نشده";
@@ -30,6 +48,47 @@ function displayTime(value?: string): string {
     hour: "2-digit",
     minute: "2-digit",
   }).format(date);
+}
+
+function providerLabel(status: SupportStatus): string {
+  if (status.llm_mode === "demo") return `نمایشی · ${status.llm_provider}`;
+  if (status.llm_mode === "external-configured") {
+    return `پیکربندی‌شده · ${status.llm_provider}`;
+  }
+  return `${status.llm_mode} · ${status.llm_provider}`;
+}
+
+function retrievalLabel(backend: string): string {
+  if (backend === "keyword-overlap") return "هم‌پوشانی واژگانی";
+  if (backend.startsWith("jina")) return "بازیابی برداری · Jina";
+  return backend;
+}
+
+function groundingLabel(value: string): string {
+  if (value === "policy-citation-ids-validated") return "ارجاع سیاستی بررسی شد";
+  if (value === "policy-context-not-cited") return "منبع بازیابی شد، اما در پاسخ ارجاع نشد";
+  if (value === "decision-context-only") return "فقط بر پایه اطلاعات تصمیم";
+  return value;
+}
+
+function citationLabel(value: string): string {
+  if (value === "matches-retrieved-chunks") return "شناسه‌ها با منابع بازیابی‌شده تطبیق داشت";
+  if (value === "no-citations") return "پاسخ به منابع بازیابی‌شده ارجاع نداد";
+  if (value === "no-policy-context") return "منبع سیاستی بازیابی نشد";
+  return value;
+}
+
+function explainErrorMessage(reason: unknown): string {
+  if (reason instanceof Error) {
+    if (reason.message.includes("citation IDs not present")) {
+      return "پاسخ به منبعی خارج از متن‌های بازیابی‌شده ارجاع داده بود؛ برای جلوگیری از نمایش ارجاع نامعتبر، پاسخ پذیرفته نشد.";
+    }
+    const status = reason.message.match(/^(\d{3}):/);
+    if (status) {
+      return `دریافت توضیح ناموفق بود (کد ${status[1]}). لطفاً بعدتر دوباره تلاش کنید.`;
+    }
+  }
+  return "دریافت توضیح ناموفق بود. لطفاً بعدتر دوباره تلاش کنید.";
 }
 
 export default function DecisionDetailPage() {
@@ -46,7 +105,15 @@ export default function DecisionDetailPage() {
     explanation: null,
     error: null,
     busy: false,
+    running: null,
   });
+  const [supportRuntime, setSupportRuntime] = useState<LoadedSupportStatus>({
+    id: "",
+    data: null,
+    error: null,
+    loading: true,
+  });
+  const [question, setQuestion] = useState("");
   const [layer, setLayer] = useState<EvidenceLayer>("model");
   const sample = demoDecisionDetails[id] ?? null;
   const isDemo = sample !== null;
@@ -54,6 +121,7 @@ export default function DecisionDetailPage() {
   const loading = !isDemo && (loaded.id !== id || loaded.loading);
   const error = isDemo ? null : loaded.id === id ? loaded.error : null;
   const actionState = actions.id === id ? actions : null;
+  const currentSupport = supportRuntime.id === id ? supportRuntime : null;
 
   useEffect(() => {
     if (demoDecisionDetails[id]) return;
@@ -78,11 +146,48 @@ export default function DecisionDetailPage() {
     };
   }, [id]);
 
+  useEffect(() => {
+    if (demoDecisionDetails[id]) return;
+    let active = true;
+    api
+      .supportStatus()
+      .then((result) => {
+        if (active) setSupportRuntime({ id, data: result, error: null, loading: false });
+      })
+      .catch(() => {
+        if (active) {
+          setSupportRuntime({
+            id,
+            data: null,
+            error: "وضعیت اجرا در دسترس نیست.",
+            loading: false,
+          });
+        }
+      });
+    return () => {
+      active = false;
+    };
+  }, [id]);
+
   async function replayDecision() {
-    setActions({ id, replay: null, explanation: null, error: null, busy: true });
+    setActions({
+      id,
+      replay: null,
+      explanation: null,
+      error: null,
+      busy: true,
+      running: "replay",
+    });
     try {
       const replay = await api.replay(id);
-      setActions({ id, replay, explanation: null, error: null, busy: false });
+      setActions({
+        id,
+        replay,
+        explanation: null,
+        error: null,
+        busy: false,
+        running: null,
+      });
     } catch (reason) {
       setActions({
         id,
@@ -90,24 +195,48 @@ export default function DecisionDetailPage() {
         explanation: null,
         error: reason instanceof Error ? reason.message : String(reason),
         busy: false,
+        running: null,
       });
     }
   }
 
-  async function explainDecision() {
-    setActions({ id, replay: null, explanation: null, error: null, busy: true });
+  async function explainDecision(prompt: string) {
+    const normalizedQuestion = prompt.trim();
+    if (!normalizedQuestion) return;
+
+    setActions({
+      id,
+      replay: null,
+      explanation: null,
+      error: null,
+      busy: true,
+      running: "explain",
+    });
     try {
-      const explanation = await api.explain(id, "دلایل این تصمیم چیست؟");
-      setActions({ id, replay: null, explanation, error: null, busy: false });
+      const explanation = await api.explain(id, normalizedQuestion);
+      setActions({
+        id,
+        replay: null,
+        explanation,
+        error: null,
+        busy: false,
+        running: null,
+      });
     } catch (reason) {
       setActions({
         id,
         replay: null,
         explanation: null,
-        error: reason instanceof Error ? reason.message : String(reason),
+        error: explainErrorMessage(reason),
         busy: false,
+        running: null,
       });
     }
+  }
+
+  function submitQuestion(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    void explainDecision(question);
   }
 
   if (loading) {
@@ -246,22 +375,107 @@ export default function DecisionDetailPage() {
         </div>
       </section>
 
-      <section className="workspace-panel audit-panel">
-        <div>
-          <h2>بازبینی و توضیح</h2>
-          <p>بازپخش و توضیح فقط از مسیر API محلی انجام می‌شود؛ پاسخ توضیحی نتیجه را تغییر نمی‌دهد.</p>
+      <section className="workspace-panel audit-panel agent-panel" aria-labelledby="agent-title">
+        <div className="agent-panel-heading">
+          <div>
+            <h2 id="agent-title">دستیار توضیح تصمیم</h2>
+            <p>پاسخ فقط برای بررسی است و نتیجه ثبت‌شده را تغییر نمی‌دهد.</p>
+          </div>
+          {!isDemo && (
+            <button
+              className="button button-secondary"
+              type="button"
+              disabled={actionState?.busy}
+              onClick={replayDecision}
+            >
+              {actionState?.running === "replay" ? "در حال بازپخش…" : "بازپخش تصمیم"}
+            </button>
+          )}
         </div>
         {isDemo ? (
-          <p className="footnote">بازپخش و توضیح API برای رکوردهای نمایشی ساختگی در دسترس نیست.</p>
-        ) : (
-          <div className="form-actions">
-            <button className="button button-secondary" type="button" disabled={actionState?.busy} onClick={replayDecision}>
-              {actionState?.busy ? "در حال اجرا…" : "بازپخش تصمیم"}
-            </button>
-            <button className="button button-secondary" type="button" disabled={actionState?.busy} onClick={explainDecision}>
-              دریافت توضیح مستند
-            </button>
+          <div className="agent-demo-state">
+            <p>پرسش از دستیار برای رکوردهای نمایشی غیرفعال است تا پاسخ ساختگی به‌عنوان تحلیل واقعی نمایش داده نشود.</p>
+            <Link className="text-link" to="/decisioning">ایجاد یک تصمیم از API محلی</Link>
           </div>
+        ) : (
+          <>
+            <div className="agent-runtime">
+              <div className="agent-runtime-grid" aria-live="polite">
+                <div className="agent-runtime-cell">
+                  <span>وضعیت مدل</span>
+                  <strong>
+                    {!currentSupport || currentSupport.loading
+                      ? "در حال دریافت…"
+                      : currentSupport?.data
+                        ? providerLabel(currentSupport.data)
+                        : "نامشخص"}
+                  </strong>
+                </div>
+                <div className="agent-runtime-cell">
+                  <span>روش بازیابی سیاست</span>
+                  <strong>
+                    {currentSupport?.data
+                      ? retrievalLabel(currentSupport.data.retrieval_backend)
+                      : "—"}
+                  </strong>
+                </div>
+                <div className="agent-runtime-cell">
+                  <span>قطعه‌های سیاست در دسترس</span>
+                  <strong>
+                    {currentSupport?.data
+                      ? formatNumber(currentSupport.data.policy_chunk_count, 0)
+                      : "—"}
+                  </strong>
+                </div>
+              </div>
+              {currentSupport?.error && (
+                <p className="inline-error" role="status">{currentSupport.error}</p>
+              )}
+              <p className="agent-runtime-note">
+                این وضعیت، دسترس‌پذیری ارائه‌دهنده یا تأیید محتوای سیاست را تضمین نمی‌کند.
+              </p>
+            </div>
+
+            <p className="agent-privacy-note">
+              اطلاعات هویتی یا داده حساس را وارد نکنید؛ اگر ارائه‌دهنده خارجی فعال باشد، پرسش و جزئیات ثبت‌شده این تصمیم برای تولید پاسخ ارسال می‌شود.
+            </p>
+
+            <div className="agent-suggestions" role="group" aria-label="پرسش‌های پیشنهادی">
+              {suggestedQuestions.map((suggestion) => (
+                <button
+                  className="agent-suggestion"
+                  key={suggestion}
+                  type="button"
+                  disabled={actionState?.busy}
+                  onClick={() => setQuestion(suggestion)}
+                >
+                  {suggestion}
+                </button>
+              ))}
+            </div>
+
+            <form className="agent-question-form" onSubmit={submitQuestion}>
+              <label htmlFor="agent-question">پرسش درباره این تصمیم</label>
+              <textarea
+                id="agent-question"
+                maxLength={500}
+                value={question}
+                disabled={actionState?.busy}
+                onChange={(event) => setQuestion(event.target.value)}
+                placeholder="برای نمونه: کدام دلیل ثبت‌شده بیشترین اثر را داشت؟"
+              />
+              <div className="agent-question-footer">
+                <span className="agent-char-count">{question.length} از ۵۰۰ نویسه</span>
+                <button
+                  className="button button-primary"
+                  type="submit"
+                  disabled={actionState?.busy || !question.trim()}
+                >
+                  {actionState?.running === "explain" ? "در حال تهیه توضیح…" : "دریافت توضیح"}
+                </button>
+              </div>
+            </form>
+          </>
         )}
         {actionState?.error && <p className="inline-error" role="alert">{actionState.error}</p>}
         {actionState?.replay && (
@@ -272,10 +486,64 @@ export default function DecisionDetailPage() {
           </div>
         )}
         {actionState?.explanation && (
-          <div className="explanation-result" aria-live="polite">
-            <p>{actionState.explanation.explanation}</p>
-            <small>{actionState.explanation.grounding} · {actionState.explanation.model}</small>
-          </div>
+          <article className="agent-answer" aria-live="polite">
+            <div className="agent-answer-heading">
+              <h3>پاسخ دستیار</h3>
+              <span className="agent-answer-mode">
+                {actionState.explanation.provider_mode === "demo"
+                  ? "پاسخ نمایشی"
+                  : actionState.explanation.provider_mode === "external-configured"
+                    ? "ارائه‌دهنده خارجی پیکربندی‌شده"
+                    : actionState.explanation.provider_mode}
+              </span>
+            </div>
+            <p className="agent-answer-text" dir="auto">{actionState.explanation.explanation}</p>
+            <dl className="agent-response-meta">
+              <div>
+                <dt>پشتوانه پاسخ</dt>
+                <dd>{groundingLabel(actionState.explanation.grounding)}</dd>
+              </div>
+              <div>
+                <dt>وضعیت ارجاع</dt>
+                <dd>{citationLabel(actionState.explanation.citation_status)}</dd>
+                {actionState.explanation.cited_chunk_ids.length > 0 && (
+                  <small dir="ltr">{actionState.explanation.cited_chunk_ids.join(", ")}</small>
+                )}
+              </div>
+              <div>
+                <dt>مدل و هزینه تخمینی</dt>
+                <dd dir="ltr">
+                  {actionState.explanation.model} ·{" "}
+                  {new Intl.NumberFormat("en-US", {
+                    style: "currency",
+                    currency: "USD",
+                    minimumFractionDigits: 4,
+                    maximumFractionDigits: 4,
+                  }).format(actionState.explanation.cost_usd)}
+                </dd>
+              </div>
+            </dl>
+            {actionState.explanation.citations.length > 0 ? (
+              <section className="agent-sources" aria-labelledby="agent-sources-title">
+                <div>
+                  <h4 id="agent-sources-title">قطعه‌های سیاست بازیابی‌شده</h4>
+                  <p>این متن‌ها به مدل ارائه شدند؛ وضعیت ارجاع پاسخ در بخش بالا جداگانه آمده است.</p>
+                </div>
+                {actionState.explanation.citations.map((citation) => (
+                  <details className="agent-source" key={citation.chunk_id}>
+                    <summary>
+                      <span>{citation.title}</span>
+                      <code dir="ltr">{citation.chunk_id}</code>
+                    </summary>
+                    <p dir="auto">{citation.excerpt}</p>
+                    <small dir="auto">{citation.source}</small>
+                  </details>
+                ))}
+              </section>
+            ) : (
+              <p className="agent-no-sources">برای این پرسش قطعه سیاستی بازیابی نشد.</p>
+            )}
+          </article>
         )}
       </section>
     </div>

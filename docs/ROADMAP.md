@@ -39,6 +39,7 @@
 - [x] Unicode-aware keyword retriever for Markdown policy files (requires an approved corpus)
 - [x] Retrieval evaluation harness and draft multilingual smoke set (Recall@k, Precision@k, MRR@k, HitRate@k, nDCG@k)
 - [x] `POST /support/explain` with retrieved policy context and citation-ID validation
+- [x] Provider decision detail for API-backed records: runtime status, custom questions, retrieved passages, and citation status
 - [x] Opt-in Jina embedding backend (mock-verified; no live provider call)
 - [ ] Add approved, versioned policy documents and benchmark Persian retrieval
 - [ ] Select and validate Jina model against human-reviewed Persian relevance set

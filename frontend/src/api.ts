@@ -40,16 +40,29 @@ export type ExplainResponse = {
   decision_id: string;
   outcome: string;
   explanation: string;
-  citations?: Array<{
+  citations: Array<{
     chunk_id: string;
     title: string;
     source: string;
     score: number;
+    excerpt: string;
   }>;
   model: string;
+  provider: string;
+  provider_mode: string;
   cached: boolean;
   cost_usd: number;
   grounding: string;
+  retrieval_status: string;
+  citation_status: string;
+  cited_chunk_ids: string[];
+};
+
+export type SupportStatus = {
+  llm_mode: string;
+  llm_provider: string;
+  retrieval_backend: string;
+  policy_chunk_count: number;
 };
 
 export type FPAResponse = {
@@ -87,6 +100,7 @@ export type DecisionDetail = {
 export const api = {
   health: () => request<{ status: string; version: string }>("/health"),
   champion: () => request<Champion>("/champion"),
+  supportStatus: () => request<SupportStatus>("/support/status"),
   explain: (decision_id: string, question: string) =>
     request<ExplainResponse>("/support/explain", {
       method: "POST",

@@ -118,6 +118,9 @@ def test_explain_does_not_change_champion(tmp_path: Path, monkeypatch):
     assert grounded_body["retrieval_status"] == "matches-found"
     assert grounded_body["citation_status"] == "no-citations"
     assert grounded_body["citations"]
+    assert grounded_body["citations"][0]["excerpt"] == (
+        "A support explanation must not change the outcome of a decision."
+    )
 
     monkeypatch.setattr(
         "nexus.entrypoints.api._llm",

@@ -331,6 +331,7 @@ def support_explain(req: ExplainRequest) -> dict[str, Any]:
                 "title": h.chunk.title,
                 "source": h.chunk.source,
                 "score": h.score,
+                "excerpt": h.chunk.text[:400],
             }
             for h in hits
         ],
@@ -363,6 +364,7 @@ def support_explain(req: ExplainRequest) -> dict[str, Any]:
                 "title": h.chunk.title,
                 "source": h.chunk.source,
                 "score": h.score,
+                "excerpt": h.chunk.text[:400],
             }
             for h in hits
         ],
