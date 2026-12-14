@@ -1,4 +1,4 @@
-"""OpenAI-compatible chat adapter. Disabled unless NEXUS_LLM_API_KEY is set."""
+"""OpenAI-compatible chat adapter with explicit external-data-egress opt-in."""
 
 from __future__ import annotations
 
@@ -34,6 +34,14 @@ class OpenAICompatibleLLM:
         self.api_key = os.environ.get("NEXUS_LLM_API_KEY", "")
         self.base_url = base_url or os.environ.get("NEXUS_LLM_BASE_URL")
         self._client: Any = None
+        allow_egress = os.environ.get(
+            "NEXUS_ALLOW_LLM_DATA_EGRESS", ""
+        ).strip().lower()
+        if self.api_key and allow_egress != "true":
+            raise RuntimeError(
+                "NEXUS_LLM_API_KEY is set, but external LLM data egress is disabled. "
+                "Set NEXUS_ALLOW_LLM_DATA_EGRESS=true only after approving the data flow."
+            )
 
     @property
     def available(self) -> bool:

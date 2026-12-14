@@ -23,6 +23,9 @@ def main() -> int:
         cwd=str(ROOT),
     )
     print(f"    experiment exit code: {rc}")
+    if rc != 0:
+        print("    FAIL: experiment did not complete successfully")
+        return rc if rc > 0 else 1
 
     # Load scorecard and score one application via application layer
     print("\n[B] Score a single application (product path)")

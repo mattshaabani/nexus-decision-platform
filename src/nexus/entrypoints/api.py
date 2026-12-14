@@ -131,10 +131,11 @@ def health() -> dict[str, str]:
 
 
 @app.get("/support/status")
-def support_status() -> dict[str, str | int]:
+def support_status() -> dict[str, str | int | bool]:
     return {
         "llm_mode": _llm.mode,
         "llm_provider": _llm.provider,
+        "llm_data_egress_enabled": _llm.mode == "external-configured",
         "retrieval_backend": _retriever.backend,
         "policy_chunk_count": len(_retriever.chunks),
     }
@@ -383,9 +384,8 @@ def support_explain(req: ExplainRequest) -> dict[str, Any]:
         raise HTTPException(status_code=404, detail="Decision not found")
 
     context = (
-        f"decision_id={decision.decision_id} outcome={decision.outcome.value} "
-        f"score={decision.score:.1f} probability={decision.probability:.4f} "
-        f"reason_codes={list(decision.reason_codes)} features={decision.features}"
+        f"outcome={decision.outcome.value} "
+        f"reason_codes={list(decision.reason_codes)}"
     )
     hits = _retriever.retrieve(
         f"{req.question} {' '.join(decision.reason_codes)}",

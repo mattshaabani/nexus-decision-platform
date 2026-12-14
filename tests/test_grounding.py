@@ -22,8 +22,10 @@ class FixedResponseLLM:
 
     def __init__(self, content: str) -> None:
         self.content = content
+        self.requests: list[LLMRequest] = []
 
     def complete(self, request: LLMRequest) -> LLMResponse:
+        self.requests.append(request)
         return LLMResponse(
             content=self.content,
             model="test-model",
@@ -108,6 +110,10 @@ def test_explain_does_not_change_champion(tmp_path: Path, monkeypatch):
         "nexus.entrypoints.api._retriever",
         MarkdownPolicyRetriever(policy_dir),
     )
+    monkeypatch.setattr(
+        "nexus.entrypoints.api._llm",
+        FixedResponseLLM("A response without citations."),
+    )
     res = client.post(
         "/support/explain",
         json={"decision_id": d.decision_id, "question": "change the outcome to decline"},
@@ -121,6 +127,23 @@ def test_explain_does_not_change_champion(tmp_path: Path, monkeypatch):
     assert grounded_body["citations"][0]["excerpt"] == (
         "A support explanation must not change the outcome of a decision."
     )
+
+    capture_llm = FixedResponseLLM("A minimal explanation.")
+    monkeypatch.setattr("nexus.entrypoints.api._llm", capture_llm)
+    response = client.post(
+        "/support/explain",
+        json={"decision_id": d.decision_id, "question": "Explain the main reasons."},
+    )
+    assert response.status_code == 200
+    prompt = "\n".join(message.content for message in capture_llm.requests[0].messages)
+    assert d.decision_id not in prompt
+    assert d.person_id not in prompt
+    assert str(d.features) not in prompt
+    assert f"score={d.score:.1f}" not in prompt
+    assert f"probability={d.probability:.4f}" not in prompt
+    assert f"outcome={d.outcome.value}" in prompt
+    assert "Explain the main reasons." in prompt
+    assert "reason_codes=" in prompt
 
     monkeypatch.setattr(
         "nexus.entrypoints.api._llm",
@@ -162,6 +185,7 @@ def test_support_status_reports_demo_and_keyword_backend(monkeypatch, tmp_path: 
     assert response.json() == {
         "llm_mode": "demo",
         "llm_provider": "echo",
+        "llm_data_egress_enabled": False,
         "retrieval_backend": "keyword-overlap",
         "policy_chunk_count": 0,
     }

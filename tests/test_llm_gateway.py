@@ -30,11 +30,16 @@ def test_cache_key_stable():
 
 def test_default_llm_reports_demo_or_external_mode(monkeypatch):
     monkeypatch.delenv("NEXUS_LLM_API_KEY", raising=False)
+    monkeypatch.delenv("NEXUS_ALLOW_LLM_DATA_EGRESS", raising=False)
     demo = build_default_llm()
     assert demo.provider == "echo"
     assert demo.mode == "demo"
 
     monkeypatch.setenv("NEXUS_LLM_API_KEY", "test-key")
+    with pytest.raises(RuntimeError, match="external LLM data egress is disabled"):
+        build_default_llm()
+
+    monkeypatch.setenv("NEXUS_ALLOW_LLM_DATA_EGRESS", "true")
     live = build_default_llm()
     assert isinstance(live, OpenAICompatibleLLM)
     assert live.provider == "openai-compatible"
@@ -46,6 +51,7 @@ def test_default_llm_does_not_hide_initialization_errors(monkeypatch):
         raise RuntimeError("configuration failed")
 
     monkeypatch.setenv("NEXUS_LLM_API_KEY", "test-key")
+    monkeypatch.setenv("NEXUS_ALLOW_LLM_DATA_EGRESS", "true")
     monkeypatch.setattr(
         "nexus.adapters.llm_openai.OpenAICompatibleLLM",
         fail_initialization,

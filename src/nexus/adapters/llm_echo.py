@@ -77,7 +77,7 @@ class EchoLLM:
 
 
 def build_default_llm(cache: SemanticCachePort | None = None) -> LLMPort:
-    """Prefer OpenAI-compatible if NEXUS_LLM_API_KEY is set; else echo."""
+    """Use an external LLM only when credentials and explicit egress opt-in exist."""
     from nexus.adapters.llm_openai import OpenAICompatibleLLM
 
     real = OpenAICompatibleLLM(cache)
