@@ -22,13 +22,14 @@
 
 ## Phase 2 – Monitoring & MLOps loop
 
-- [x] Monitoring (PSI, Gini-drop alerts vs training baseline)
+- [x] Offline experiment monitoring (PSI, Gini-drop alerts vs training baseline; no live windows)
 - [x] MLflow experiment logging (params, metrics, artifacts)
 - [x] Decision audit log (SQLite append-only store)
 - [x] Champion–challenger promotion with Gini uplift
 - [x] Configurable gate thresholds (YAML)
 - [x] Decision API: `POST /score`, `GET /champion`, `GET /health`
 - [x] Reproducibility metadata (seed, feature list, gate status in MLflow)
+- [ ] Agree provider-approved monitoring-window contract, source lineage, and label maturity
 - [ ] Retrain trigger policies (scheduled / drift-based)
 - [ ] CSI / calibration drift depth
 
@@ -55,10 +56,11 @@
 - [ ] Scenario & variance investigation agents
 - [ ] Investor demo path (full decision lifecycle with audit trail)
 - [ ] Hardening, observability, security review
+- [ ] Authentication, tenant isolation, and route-level authorization
 - [ ] Packaging for pilot customers
 
 ---
 
 **Success metric for Phase 1 (met):** a scorecard can be trained, evaluated OOT, fairness-audited, and either promoted or rejected by the quality gate with a complete model card — runnable from scripts and checked in CI.
 
-**Success metric for Phase 2 (mostly met):** decisions are scored via API, audited, monitored for drift, logged to MLflow, and promotion requires measurable uplift over the champion.
+**Success metric for Phase 2 (mostly met):** decisions are scored via API and audited; offline experiment windows exercise drift metrics, MLflow records experiments, and promotion requires measurable uplift over the champion. Authorized live monitoring windows and tenant-scoped operations are not implemented.
