@@ -11,7 +11,7 @@ import uuid
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
 import numpy as np
 import pandas as pd
@@ -22,9 +22,9 @@ from pydantic import BaseModel, Field
 from nexus import __version__
 from nexus.adapters.champion_store import ChampionStore
 from nexus.adapters.config_loader import load_policy_config
-from nexus.adapters.scorecard_loader import ScorecardLoader, ScorecardSnapshot
 from nexus.adapters.jina_retriever import build_policy_retriever
 from nexus.adapters.llm_echo import InMemoryCache, build_default_llm
+from nexus.adapters.scorecard_loader import ScorecardLoader, ScorecardSnapshot
 from nexus.adapters.sqlite_agent_audit import SqliteAgentAuditStore
 from nexus.adapters.sqlite_decision_store import SqliteDecisionStore
 from nexus.application.fpa_investigate import investigate_variance
@@ -32,7 +32,6 @@ from nexus.application.replay import replay_decision
 from nexus.application.scoring import score_application
 from nexus.domain.llm_gateway import LLMMessage, LLMRequest
 from nexus.domain.policy import PolicyConfig
-from nexus.domain.scorecard.scorecard import Scorecard
 from nexus.domain.uci_credit_benchmark import RAW_FEATURES, engineer_features
 from nexus.entrypoints.auth import Principal, require_scope
 
@@ -145,7 +144,7 @@ def health() -> dict[str, str]:
 
 @app.get("/support/status")
 def support_status(
-    _principal: Principal = Depends(require_scope("support:status")),
+    _principal: Annotated[Principal, Depends(require_scope("support:status"))],
 ) -> dict[str, str | int | bool]:
     return {
         "llm_mode": _llm.mode,
@@ -158,7 +157,7 @@ def support_status(
 
 @app.get("/champion")
 def get_champion(
-    principal: Principal = Depends(require_scope("model:read")),
+    principal: Annotated[Principal, Depends(require_scope("model:read"))],
 ) -> dict[str, Any]:
     store = _champion_store if principal.development else _tenant_store(principal.tenant_id)
     data = store.get()
@@ -179,7 +178,7 @@ def root() -> dict[str, str]:
 @app.get("/decisions/{decision_id}")
 def get_decision(
     decision_id: str,
-    principal: Principal = Depends(require_scope("decision:read")),
+    principal: Annotated[Principal, Depends(require_scope("decision:read"))],
 ) -> dict[str, Any]:
     decision = _store.get(decision_id, principal.tenant_id)
     if decision is None:
@@ -205,7 +204,7 @@ def get_decision(
 @app.post("/score", response_model=ScoreResponse)
 def score(
     req: ScoreRequest,
-    principal: Principal = Depends(require_scope("decision:create")),
+    principal: Annotated[Principal, Depends(require_scope("decision:create"))],
 ) -> ScoreResponse:
     snapshot = _load_model_snapshot(principal)
     policy_config = load_policy_config()
@@ -305,7 +304,7 @@ def _load_research_benchmark_model(
 
 @app.get("/research/credit-benchmark")
 def get_research_credit_benchmark(
-    _principal: Principal = Depends(require_scope("research:run")),
+    _principal: Annotated[Principal, Depends(require_scope("research:run"))],
 ) -> dict[str, Any]:
     return _read_research_benchmark()
 
@@ -313,7 +312,7 @@ def get_research_credit_benchmark(
 @app.post("/research/credit-benchmark/score")
 def score_research_credit_benchmark(
     req: ResearchBenchmarkScoreRequest,
-    _principal: Principal = Depends(require_scope("research:run")),
+    _principal: Annotated[Principal, Depends(require_scope("research:run"))],
 ) -> dict[str, Any]:
     summary = _read_research_benchmark()
     required_features = set(RAW_FEATURES)
@@ -364,7 +363,7 @@ class FPARequest(BaseModel):
 @app.post("/support/fpa-investigate")
 def fpa_investigate(
     req: FPARequest,
-    _principal: Principal = Depends(require_scope("support:fpa")),
+    _principal: Annotated[Principal, Depends(require_scope("support:fpa"))],
 ) -> dict[str, Any]:
     result = investigate_variance(
         metric_name=req.metric_name,
@@ -396,8 +395,8 @@ class ReplayRequest(BaseModel):
 @app.post("/decisions/{decision_id}/replay")
 def replay(
     decision_id: str,
-    req: ReplayRequest = ReplayRequest(),
-    principal: Principal = Depends(require_scope("decision:replay")),
+    principal: Annotated[Principal, Depends(require_scope("decision:replay"))],
+    req: ReplayRequest | None = None,
 ) -> dict[str, Any]:
     original = _store.get(decision_id, principal.tenant_id)
     if original is None:
@@ -407,6 +406,8 @@ def replay(
         if principal.development
         else _tenant_model_loader(principal.tenant_id)
     )
+    if req is None:
+        req = ReplayRequest()
     if req.mode == "historical":
         if not original.model_artifact_sha256:
             raise HTTPException(
@@ -467,7 +468,7 @@ def replay(
 @app.post("/support/explain")
 def support_explain(
     req: ExplainRequest,
-    principal: Principal = Depends(require_scope("support:explain")),
+    principal: Annotated[Principal, Depends(require_scope("support:explain"))],
 ) -> dict[str, Any]:
     """Subordinate explanation — never changes the decision outcome."""
     decision = _store.get(req.decision_id, principal.tenant_id)

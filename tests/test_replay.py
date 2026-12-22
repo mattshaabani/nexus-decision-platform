@@ -23,7 +23,10 @@ def test_replay_stable():
         {"income": 48_000, "age": 40, "utilisation": 0.3},
         person_id="r1",
         model_version="v-test",
+        model_artifact_sha256="a" * 64,
     )
-    r = replay_decision(d, sc)
+    r = replay_decision(
+        d, sc, mode="historical", model_version="v-test", model_artifact_sha256="a" * 64
+    )
     assert abs(r.score_delta) < 1e-6
     assert r.outcome_changed is False

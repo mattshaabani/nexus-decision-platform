@@ -15,7 +15,6 @@ from nexus.domain.policy import (
 )
 from nexus.domain.scorecard.scorecard import Scorecard
 
-
 ReplayMode = Literal["historical", "counterfactual"]
 
 
