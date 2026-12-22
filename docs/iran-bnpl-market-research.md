@@ -1,6 +1,6 @@
 # Iran BNPL and Credit Decisioning: Research and Readiness
 
-**Research snapshot:** 12 December 2026
+**Research snapshot:** 12 December 2026, with a SnappPay and Digipay update on 22 December 2026
 
 **Purpose:** Inform Nexus product direction, model readiness, and work required before a real-provider pilot.
 **Scope note:** This is product research, not legal advice, a market-size estimate, or evidence that Nexus is ready to make live credit decisions.
@@ -13,7 +13,15 @@ Publicly accessible competitor material shows different parts of that workflow:
 
 - Digipay's product page presents a broad merchant network, online credit/loan application, digital guarantees, eligibility checks, and repayment/cost details. These are provider claims and page content, not independently verified performance.
 - Rade exposes a paid credit-report flow and discusses report contents, insufficient credit history, stale or disputed information, and support escalation. Its FAQ is useful as a source of **test scenarios**, but does not establish that the problems are frequent.
-- Snapp Pay and iCS24 could not be reliably inspected directly in this research pass. Their detailed offers, terms, and service quality should not be inferred from search snippets.
+- SnappPay presents separate four-installment and bank credit products. The distinction matters when explaining what applicants need to do next. iCS24 remains unverified.
+
+### Iran pitch demo recommendation · 22 December 2026
+
+**Evidence.** [SnappPay](https://snapppay.ir/) advertises four-installment purchases without a cheque or promissory note. Its separate bank credit offer describes a cheque or electronic promissory note. [Digipay](https://www.mydigipay.com/credit/c-credit/) also describes a guarantee step for its loan flow. These public pages describe applicant journeys. Neither reveals internal decision rules or demand for third-party software.
+
+**Demo hypothesis.** Show a provider risk lead how to answer “Why did this applicant see a guarantee request?” Use two fictional plans and the same synthetic applicant. Show each plan’s version and required steps in the provider workspace. In the Persian right-to-left applicant view, label amounts explicitly in تومان and distinguish a pending guarantee from a rejection. Example copy for the secured plan is «برای تکمیل درخواست، چک یا سفته الکترونیکی ثبت کنید.» Verify that the other plan never displays that prompt. Keep the plan requirement separate from the model score.
+
+**Buyer test.** Ask a risk lead and a support lead to reconstruct a recent anonymized case using their current tools. Compare time to identify the applicable plan, rule and next action with the Nexus walkthrough. If their own system already answers this quickly, investigate where handoffs actually fail before investing in a new workflow. Treat willingness to pay and time savings as open questions for the pitch.
 
 The current Nexus scorecard is a **synthetic-data demonstration**, not a trained or validated credit-risk model. Before any real pilot, Nexus needs a provider-defined repayment target, authorized and well-documented data, matured outcomes, out-of-time and new-applicant evaluation, calibrated decision thresholds, and a documented fairness and governance review.
 
@@ -30,7 +38,7 @@ Source confidence is intentionally separated:
 - **Primary product pages** describe what a vendor markets or currently displays, not independently audited service performance.
 - **Rade support/FAQ material** documents scenarios the provider addresses; it does not prove incidence or severity.
 - **WIPO Lex** is a useful English translation, not a substitute for the authoritative Persian text or legal advice.
-- **Source access was limited** for Snapp Pay and iCS24. This report does not make claims about their current terms or technical capabilities.
+- **Source access was limited** for iCS24. The SnappPay update covers only its public product descriptions.
 - No reliable, attributable set of independent customer complaints or reviews was established in this pass. No complaint is presented as a verified competitor bug.
 - No defensible market-size, market-share, default-rate, or competitor-performance estimate was found in the accessible primary material; none is invented here.
 
@@ -40,7 +48,7 @@ Source confidence is intentionally separated:
 |---|---|---|---|
 | [Digipay credit](https://www.mydigipay.com/credit/c-credit/) | Its page markets online credit/loans usable across 2,800+ online and physical stores, an online application and eligibility check, digital cheque/e-promissory-note guarantees for some plans, and plan details including installments, costs, and final repayment. The page also says approval depends on credit assessment. | A provider's proposition includes the full path—eligibility, funding/security steps, where credit can be spent, repayment, and cost disclosure—not just a score. Nexus should make decision evidence and policy operations easy to integrate into that path. Show total payable, schedule, fees, and required security clearly when relevant. | Counts, offers, and wording are company-provided and can change. Some page copy says “without guarantor” while describing a cheque or e-promissory note for particular plans; do not conflate no personal guarantor with no security requirement. |
 | [Rade credit scoring](https://www.rade.ir/credit-scoring/) | The consumer flow asks for national ID and a phone number registered to the same person, then SMS verification. The page describes a report with loan repayment, guarantees, inquiries, returned cheques, tax/customs liabilities, and other records. It says “no credit rank” can mean insufficient history, not necessarily poor repayment. Its help topics cover missing/delayed reports, payment/result visibility, stale information, and complaints/corrections. | Preserve a distinct “insufficient evidence” state rather than treating a thin file as a bad score. Give applicants clear status, report provenance/date, correction or appeal route, and a human-support path. Make identity/phone matching and consent explicit. | These are descriptions and support topics on a vendor page, not evidence of error rates or the completeness/accuracy of source data. Any stated timelines or regulatory claims need primary-source/legal verification. |
-| [Snapp Pay](https://pay.snapp.ir/) | The direct site repeatedly redirected beyond the available fetch limit in this research pass. Prior search snippets were not sufficient to verify live product details. | Include Snapp Pay in structured competitor discovery; compare its applicant journey, repayment rules, merchant settlement, support, and provider integration only after reviewing its current official materials directly. | No current offer, pricing, approval, or service-quality claim is relied on here. |
+| [SnappPay](https://snapppay.ir/) | Advertises four-installment, monthly and bank credit products. | Record the applicable plan with each decision and show plan-specific next steps. | Internal policies, approval rates and integration capabilities remain unknown. |
 | [iCS24](https://ics24.ir/) | The domain could not be fetched because of a transport/DNS/TLS failure. | If bureau or credit-file data is a dependency, request a vendor walkthrough, data dictionary, source/update cadence, correction path, commercial terms, permitted-use terms, and service levels. | No service capability, coverage, or score-quality claim is verified in this report. |
 
 ### Useful product hypotheses to test—not established market facts
@@ -198,7 +206,7 @@ The nearest milestone is therefore **a design-partner and data-readiness package
 
 - Digipay, [Credit and installment purchase](https://www.mydigipay.com/credit/c-credit/) — operator product page, observed 12 Dec 2026.
 - Rade, [Bank credit scoring](https://www.rade.ir/credit-scoring/) — operator product page and FAQs, observed 12 Dec 2026.
-- Snapp Pay, [official site](https://pay.snapp.ir/) — direct access was blocked by repeated redirects in this pass; no product claims used.
+- SnappPay, [Persian product overview](https://snapppay.ir/) — reviewed 22 Dec 2026.
 - Iran Credit Scoring, [iCS24](https://ics24.ir/) — direct fetch failed at transport/DNS/TLS level; no product claims used.
 
 ### Law and regulation
