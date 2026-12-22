@@ -28,6 +28,7 @@ class SqliteAgentAuditStore:
                 CREATE TABLE IF NOT EXISTS agent_turns (
                     turn_id        TEXT PRIMARY KEY,
                     decision_id    TEXT,
+                    tenant_id      TEXT NOT NULL DEFAULT 'local',
                     endpoint       TEXT NOT NULL,
                     prompt_hash    TEXT NOT NULL,
                     tools_json     TEXT NOT NULL,
@@ -40,6 +41,11 @@ class SqliteAgentAuditStore:
                 )
                 """
             )
+            columns = {row["name"] for row in conn.execute("PRAGMA table_info(agent_turns)")}
+            if "tenant_id" not in columns:
+                conn.execute(
+                    "ALTER TABLE agent_turns ADD COLUMN tenant_id TEXT NOT NULL DEFAULT 'local'"
+                )
             conn.commit()
 
     @staticmethod
@@ -51,6 +57,7 @@ class SqliteAgentAuditStore:
         *,
         turn_id: str,
         decision_id: str | None,
+        tenant_id: str = "local",
         endpoint: str,
         prompt_text: str,
         tools: list[str],
@@ -64,13 +71,14 @@ class SqliteAgentAuditStore:
             conn.execute(
                 """
                 INSERT INTO agent_turns (
-                    turn_id, decision_id, endpoint, prompt_hash, tools_json,
+                    turn_id, decision_id, tenant_id, endpoint, prompt_hash, tools_json,
                     citations_json, model, cached, cost_usd, latency_ms, created_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     turn_id,
                     decision_id,
+                    tenant_id,
                     endpoint,
                     self.hash_prompt(prompt_text),
                     json.dumps(tools),

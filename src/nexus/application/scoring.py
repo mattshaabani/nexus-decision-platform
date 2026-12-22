@@ -7,7 +7,12 @@ import uuid
 import pandas as pd
 
 from nexus.domain.models import Decision
-from nexus.domain.policy import PolicyConfig, apply_policy
+from nexus.domain.policy import (
+    PolicyConfig,
+    apply_policy,
+    policy_config_fingerprint,
+    policy_config_payload,
+)
 from nexus.domain.ports import DecisionStorePort
 from nexus.domain.scorecard.scorecard import Scorecard
 
@@ -18,6 +23,9 @@ def score_application(
     *,
     person_id: str,
     model_version: str,
+    tenant_id: str = "local",
+    model_artifact_sha256: str | None = None,
+    feature_transform_version: str = "raw-features-v1",
     ead: float = 10_000.0,
     policy: PolicyConfig | None = None,
     policy_version: str | None = None,
@@ -39,7 +47,10 @@ def score_application(
     decision = Decision(
         decision_id=str(uuid.uuid4()),
         person_id=person_id,
+        tenant_id=tenant_id,
         model_version=model_version,
+        model_artifact_sha256=model_artifact_sha256,
+        feature_transform_version=feature_transform_version,
         score=result.score,
         probability=result.probability,
         outcome=pol.outcome,
@@ -49,6 +60,8 @@ def score_application(
         ead=pol.ead,
         expected_loss=pol.expected_loss,
         policy_version=pol.policy_version,
+        policy_config=policy_config_payload(policy),
+        policy_config_sha256=policy_config_fingerprint(policy),
     )
     if store is not None:
         store.save(decision)

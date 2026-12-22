@@ -34,7 +34,10 @@ class Decision(BaseModel):
 
     decision_id: str
     person_id: str
+    tenant_id: str = "local"
     model_version: str
+    model_artifact_sha256: str | None = None
+    feature_transform_version: str | None = None
     score: float
     probability: float  # PD
     outcome: DecisionOutcome
@@ -44,6 +47,8 @@ class Decision(BaseModel):
     ead: float = 10_000.0
     expected_loss: float = 0.0
     policy_version: str = "policy-v1"
+    policy_config: dict[str, float] = Field(default_factory=dict)
+    policy_config_sha256: str | None = None
     override: bool = False
     override_by: str | None = None
     override_reason: str | None = None

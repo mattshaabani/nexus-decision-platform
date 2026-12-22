@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
 from dataclasses import dataclass
 
 from nexus.domain.models import DecisionOutcome
@@ -25,6 +27,24 @@ class PolicyDecision:
     ead: float
     expected_loss: float
     policy_version: str = "policy-v1"
+
+
+def policy_config_payload(config: PolicyConfig) -> dict[str, float]:
+    return {
+        "approve_max_pd": config.approve_max_pd,
+        "refer_max_pd": config.refer_max_pd,
+        "default_lgd": config.default_lgd,
+    }
+
+
+def policy_config_fingerprint(config: PolicyConfig) -> str:
+    payload = json.dumps(
+        policy_config_payload(config),
+        sort_keys=True,
+        separators=(",", ":"),
+        allow_nan=False,
+    )
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
 
 def expected_loss(pd: float, lgd: float, ead: float) -> float:

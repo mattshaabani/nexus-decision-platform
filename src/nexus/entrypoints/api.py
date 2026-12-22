@@ -15,13 +15,14 @@ from typing import Any, Literal
 
 import numpy as np
 import pandas as pd
-from fastapi import FastAPI, HTTPException
+from fastapi import Depends, FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 
 from nexus import __version__
 from nexus.adapters.champion_store import ChampionStore
 from nexus.adapters.config_loader import load_policy_config
+from nexus.adapters.scorecard_loader import ScorecardLoader, ScorecardSnapshot
 from nexus.adapters.jina_retriever import build_policy_retriever
 from nexus.adapters.llm_echo import InMemoryCache, build_default_llm
 from nexus.adapters.sqlite_agent_audit import SqliteAgentAuditStore
@@ -33,6 +34,7 @@ from nexus.domain.llm_gateway import LLMMessage, LLMRequest
 from nexus.domain.policy import PolicyConfig
 from nexus.domain.scorecard.scorecard import Scorecard
 from nexus.domain.uci_credit_benchmark import RAW_FEATURES, engineer_features
+from nexus.entrypoints.auth import Principal, require_scope
 
 
 @asynccontextmanager
@@ -47,6 +49,9 @@ app = FastAPI(
     title="Nexus Decision Platform",
     description="Governed Decision Intelligence for regulated financial decisions",
     version=__version__,
+    docs_url=None,
+    redoc_url=None,
+    openapi_url=None,
     lifespan=lifespan,
 )
 
@@ -69,33 +74,41 @@ _llm = build_default_llm(_llm_cache)
 _agent_audit = SqliteAgentAuditStore("artifacts/agent_audit.db")
 _retriever = build_policy_retriever("data/policy")
 _champion_store = ChampionStore("artifacts/champion.json")
-_scorecard: Scorecard | None = None
+_scorecard_loader = ScorecardLoader(_champion_store, SCORECARD_PATH, MODEL_VERSION)
+_tenant_model_loaders: dict[str, ScorecardLoader] = {}
 
 
-def _resolve_scorecard_path() -> tuple[Path, str]:
-    data = _champion_store.get()
-    if data and data.get("model_version"):
-        version = str(data["model_version"])
-        path = Path(f"artifacts/scorecard_{version}.pkl")
-        if path.exists():
-            return path, version
-    # fallback
-    return SCORECARD_PATH, MODEL_VERSION
+def _tenant_store(tenant_id: str) -> ChampionStore:
+    tenant_key = hashlib.sha256(tenant_id.encode("utf-8")).hexdigest()
+    tenant_dir = Path("artifacts") / "tenants" / tenant_key
+    return ChampionStore(tenant_dir / "champion.json")
 
 
-def _load_scorecard() -> Scorecard:
-    global _scorecard
-    path, _version = _resolve_scorecard_path()
-    if _scorecard is not None:
-        return _scorecard
-    if not path.exists():
+def _tenant_model_loader(tenant_id: str) -> ScorecardLoader:
+    loader = _tenant_model_loaders.get(tenant_id)
+    if loader is None:
+        tenant_key = hashlib.sha256(tenant_id.encode("utf-8")).hexdigest()
+        tenant_dir = Path("artifacts") / "tenants" / tenant_key
+        loader = ScorecardLoader(
+            ChampionStore(tenant_dir / "champion.json"),
+            tenant_dir / "scorecard_unregistered.pkl",
+            "unregistered",
+            allow_baseline=False,
+        )
+        _tenant_model_loaders[tenant_id] = loader
+    return loader
+
+
+def _load_model_snapshot(principal: Principal) -> ScorecardSnapshot:
+    try:
+        if principal.development:
+            return _scorecard_loader.load_current()
+        return _tenant_model_loader(principal.tenant_id).load_current()
+    except (FileNotFoundError, ValueError) as exc:
         raise HTTPException(
             status_code=503,
-            detail=f"Scorecard not found at {path}. Run the experiment first.",
-        )
-    with open(path, "rb") as f:
-        _scorecard = pickle.load(f)
-    return _scorecard
+            detail=f"Unable to load the configured scorecard snapshot: {exc}",
+        ) from exc
 
 
 class ScoreRequest(BaseModel):
@@ -131,7 +144,9 @@ def health() -> dict[str, str]:
 
 
 @app.get("/support/status")
-def support_status() -> dict[str, str | int | bool]:
+def support_status(
+    _principal: Principal = Depends(require_scope("support:status")),
+) -> dict[str, str | int | bool]:
     return {
         "llm_mode": _llm.mode,
         "llm_provider": _llm.provider,
@@ -142,8 +157,11 @@ def support_status() -> dict[str, str | int | bool]:
 
 
 @app.get("/champion")
-def get_champion() -> dict[str, Any]:
-    data = _champion_store.get()
+def get_champion(
+    principal: Principal = Depends(require_scope("model:read")),
+) -> dict[str, Any]:
+    store = _champion_store if principal.development else _tenant_store(principal.tenant_id)
+    data = store.get()
     if data is None:
         raise HTTPException(status_code=404, detail="No champion registered yet")
     return data
@@ -159,8 +177,11 @@ def root() -> dict[str, str]:
 
 
 @app.get("/decisions/{decision_id}")
-def get_decision(decision_id: str) -> dict[str, Any]:
-    decision = _store.get(decision_id)
+def get_decision(
+    decision_id: str,
+    principal: Principal = Depends(require_scope("decision:read")),
+) -> dict[str, Any]:
+    decision = _store.get(decision_id, principal.tenant_id)
     if decision is None:
         raise HTTPException(status_code=404, detail="Decision not found")
     return {
@@ -182,19 +203,23 @@ def get_decision(decision_id: str) -> dict[str, Any]:
 
 
 @app.post("/score", response_model=ScoreResponse)
-def score(req: ScoreRequest) -> ScoreResponse:
-    path, version = _resolve_scorecard_path()
-    sc = _load_scorecard()
+def score(
+    req: ScoreRequest,
+    principal: Principal = Depends(require_scope("decision:create")),
+) -> ScoreResponse:
+    snapshot = _load_model_snapshot(principal)
     policy_config = load_policy_config()
     decision = score_application(
-        sc,
+        snapshot.scorecard,
         {
             "income": req.income,
             "age": req.age,
             "utilisation": req.utilisation,
         },
         person_id=req.person_id,
-        model_version=version,
+        tenant_id=principal.tenant_id,
+        model_version=snapshot.model_version,
+        model_artifact_sha256=snapshot.artifact_sha256,
         ead=req.ead,
         policy=PolicyConfig(
             approve_max_pd=float(policy_config["approve_max_pd"]),
@@ -279,12 +304,17 @@ def _load_research_benchmark_model(
 
 
 @app.get("/research/credit-benchmark")
-def get_research_credit_benchmark() -> dict[str, Any]:
+def get_research_credit_benchmark(
+    _principal: Principal = Depends(require_scope("research:run")),
+) -> dict[str, Any]:
     return _read_research_benchmark()
 
 
 @app.post("/research/credit-benchmark/score")
-def score_research_credit_benchmark(req: ResearchBenchmarkScoreRequest) -> dict[str, Any]:
+def score_research_credit_benchmark(
+    req: ResearchBenchmarkScoreRequest,
+    _principal: Principal = Depends(require_scope("research:run")),
+) -> dict[str, Any]:
     summary = _read_research_benchmark()
     required_features = set(RAW_FEATURES)
     received_features = set(req.features)
@@ -332,7 +362,10 @@ class FPARequest(BaseModel):
 
 
 @app.post("/support/fpa-investigate")
-def fpa_investigate(req: FPARequest) -> dict[str, Any]:
+def fpa_investigate(
+    req: FPARequest,
+    _principal: Principal = Depends(require_scope("support:fpa")),
+) -> dict[str, Any]:
     result = investigate_variance(
         metric_name=req.metric_name,
         actual=req.actual,
@@ -356,16 +389,71 @@ class ExplainRequest(BaseModel):
     question: str = "Why was this decision made?"
 
 
+class ReplayRequest(BaseModel):
+    mode: Literal["historical", "counterfactual"] = "counterfactual"
+
+
 @app.post("/decisions/{decision_id}/replay")
-def replay(decision_id: str) -> dict[str, Any]:
-    original = _store.get(decision_id)
+def replay(
+    decision_id: str,
+    req: ReplayRequest = ReplayRequest(),
+    principal: Principal = Depends(require_scope("decision:replay")),
+) -> dict[str, Any]:
+    original = _store.get(decision_id, principal.tenant_id)
     if original is None:
         raise HTTPException(status_code=404, detail="Decision not found")
-    sc = _load_scorecard()
-    r = replay_decision(original, sc)
+    loader = (
+        _scorecard_loader
+        if principal.development
+        else _tenant_model_loader(principal.tenant_id)
+    )
+    if req.mode == "historical":
+        if not original.model_artifact_sha256:
+            raise HTTPException(
+                status_code=409,
+                detail="Historical model identity is unavailable for this decision",
+            )
+        try:
+            snapshot = loader.load_version(
+                original.model_version, original.model_artifact_sha256
+            )
+        except (FileNotFoundError, ValueError) as exc:
+            raise HTTPException(
+                status_code=503,
+                detail=f"Historical model artifact is unavailable: {exc}",
+            ) from exc
+        policy = None
+        policy_version = None
+    else:
+        snapshot = _load_model_snapshot(principal)
+        current_policy = load_policy_config()
+        policy = PolicyConfig(
+            approve_max_pd=float(current_policy["approve_max_pd"]),
+            refer_max_pd=float(current_policy["refer_max_pd"]),
+            default_lgd=float(current_policy["default_lgd"]),
+        )
+        policy_version = str(current_policy["policy_version"])
+
+    try:
+        r = replay_decision(
+            original,
+            snapshot.scorecard,
+            mode=req.mode,
+            model_version=snapshot.model_version,
+            model_artifact_sha256=snapshot.artifact_sha256,
+            policy=policy,
+            policy_version=policy_version,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
     return {
         "decision_id": decision_id,
+        "mode": r.mode,
         "original_outcome": original.outcome.value,
+        "model_version": r.model_version,
+        "model_artifact_sha256": r.model_artifact_sha256,
+        "policy_version": r.policy_version,
+        "policy_config_sha256": r.policy_config_sha256,
         "replay_outcome": r.replay_outcome,
         "original_score": original.score,
         "replay_score": r.replay_score,
@@ -377,9 +465,12 @@ def replay(decision_id: str) -> dict[str, Any]:
 
 
 @app.post("/support/explain")
-def support_explain(req: ExplainRequest) -> dict[str, Any]:
+def support_explain(
+    req: ExplainRequest,
+    principal: Principal = Depends(require_scope("support:explain")),
+) -> dict[str, Any]:
     """Subordinate explanation — never changes the decision outcome."""
-    decision = _store.get(req.decision_id)
+    decision = _store.get(req.decision_id, principal.tenant_id)
     if decision is None:
         raise HTTPException(status_code=404, detail="Decision not found")
 
@@ -440,6 +531,7 @@ def support_explain(req: ExplainRequest) -> dict[str, Any]:
     _agent_audit.log_turn(
         turn_id=str(uuid.uuid4()),
         decision_id=decision.decision_id,
+        tenant_id=decision.tenant_id,
         endpoint="/support/explain",
         prompt_text=prompt_text,
         tools=["get_decision", "policy_retrieve", "llm_complete"],

@@ -481,6 +481,7 @@ export default function DecisionDetailPage() {
         {actionState?.replay && (
           <div className="replay-result" aria-live="polite">
             <strong>نتیجه بازپخش</strong>
+            <span>بازپخش خلاف‌واقع با مدل و سیاست فعلی؛ نه بازسازی تاریخی.</span>
             <span>نتیجه تغییر کرد: {String(actionState.replay.outcome_changed) === "true" ? "بله" : "خیر"}</span>
             <span>امتیاز بازپخش: {typeof actionState.replay.replay_score === "number" ? formatNumber(actionState.replay.replay_score, 2) : "—"}</span>
           </div>

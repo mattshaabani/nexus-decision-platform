@@ -28,7 +28,10 @@ class SqliteDecisionStore:
                 CREATE TABLE IF NOT EXISTS decisions (
                     decision_id     TEXT PRIMARY KEY,
                     person_id       TEXT NOT NULL,
+                    tenant_id       TEXT NOT NULL DEFAULT 'local',
                     model_version   TEXT NOT NULL,
+                    model_artifact_sha256 TEXT,
+                    feature_transform_version TEXT,
                     score           REAL NOT NULL,
                     probability     REAL NOT NULL,
                     outcome         TEXT NOT NULL,
@@ -38,6 +41,8 @@ class SqliteDecisionStore:
                     ead             REAL NOT NULL DEFAULT 10000,
                     expected_loss   REAL NOT NULL DEFAULT 0,
                     policy_version  TEXT NOT NULL DEFAULT 'policy-v1',
+                    policy_config   TEXT NOT NULL DEFAULT '{}',
+                    policy_config_sha256 TEXT,
                     override        INTEGER NOT NULL DEFAULT 0,
                     override_by     TEXT,
                     override_reason TEXT,
@@ -45,8 +50,54 @@ class SqliteDecisionStore:
                 )
                 """
             )
+            columns = {
+                row["name"] for row in conn.execute("PRAGMA table_info(decisions)")
+            }
+            migrations = {
+                "tenant_id": (
+                    "ALTER TABLE decisions "
+                    "ADD COLUMN tenant_id TEXT NOT NULL DEFAULT 'local'"
+                ),
+                "model_artifact_sha256": (
+                    "ALTER TABLE decisions ADD COLUMN model_artifact_sha256 TEXT"
+                ),
+                "feature_transform_version": (
+                    "ALTER TABLE decisions ADD COLUMN feature_transform_version TEXT"
+                ),
+                "policy_config": (
+                    "ALTER TABLE decisions ADD COLUMN policy_config TEXT NOT NULL DEFAULT '{}'"
+                ),
+                "policy_config_sha256": (
+                    "ALTER TABLE decisions ADD COLUMN policy_config_sha256 TEXT"
+                ),
+            }
+            for name, statement in migrations.items():
+                if name not in columns:
+                    conn.execute(statement)
             conn.execute(
                 "CREATE INDEX IF NOT EXISTS idx_decisions_person ON decisions(person_id)"
+            )
+            conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_decisions_tenant_person "
+                "ON decisions(tenant_id, person_id)"
+            )
+            conn.execute(
+                """
+                CREATE TRIGGER IF NOT EXISTS decisions_no_update
+                BEFORE UPDATE ON decisions
+                BEGIN
+                    SELECT RAISE(ABORT, 'decision records are append-only');
+                END
+                """
+            )
+            conn.execute(
+                """
+                CREATE TRIGGER IF NOT EXISTS decisions_no_delete
+                BEFORE DELETE ON decisions
+                BEGIN
+                    SELECT RAISE(ABORT, 'decision records are append-only');
+                END
+                """
             )
             conn.commit()
 
@@ -56,16 +107,21 @@ class SqliteDecisionStore:
             conn.execute(
                 """
                 INSERT INTO decisions (
-                    decision_id, person_id, model_version, score, probability,
+                    decision_id, person_id, tenant_id, model_version,
+                    model_artifact_sha256, feature_transform_version, score, probability,
                     outcome, reason_codes, features,
-                    lgd, ead, expected_loss, policy_version,
+                    lgd, ead, expected_loss, policy_version, policy_config,
+                    policy_config_sha256,
                     override, override_by, override_reason, created_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     decision.decision_id,
                     decision.person_id,
+                    decision.tenant_id,
                     decision.model_version,
+                    decision.model_artifact_sha256,
+                    decision.feature_transform_version,
                     decision.score,
                     decision.probability,
                     decision.outcome.value,
@@ -75,6 +131,8 @@ class SqliteDecisionStore:
                     decision.ead,
                     decision.expected_loss,
                     decision.policy_version,
+                    json.dumps(decision.policy_config, sort_keys=True),
+                    decision.policy_config_sha256,
                     1 if decision.override else 0,
                     decision.override_by,
                     decision.override_reason,
@@ -83,25 +141,28 @@ class SqliteDecisionStore:
             )
             conn.commit()
 
-    def get(self, decision_id: str) -> Decision | None:
+    def get(self, decision_id: str, tenant_id: str = "local") -> Decision | None:
         with self._connect() as conn:
             row = conn.execute(
-                "SELECT * FROM decisions WHERE decision_id = ?", (decision_id,)
+                "SELECT * FROM decisions WHERE decision_id = ? AND tenant_id = ?",
+                (decision_id, tenant_id),
             ).fetchone()
         if row is None:
             return None
         return self._row_to_decision(row)
 
-    def list_by_person(self, person_id: str, limit: int = 100) -> list[Decision]:
+    def list_by_person(
+        self, person_id: str, limit: int = 100, tenant_id: str = "local"
+    ) -> list[Decision]:
         with self._connect() as conn:
             rows = conn.execute(
                 """
                 SELECT * FROM decisions
-                WHERE person_id = ?
+                WHERE person_id = ? AND tenant_id = ?
                 ORDER BY created_at DESC
                 LIMIT ?
                 """,
-                (person_id, limit),
+                (person_id, tenant_id, limit),
             ).fetchall()
         return [self._row_to_decision(r) for r in rows]
 
@@ -111,7 +172,18 @@ class SqliteDecisionStore:
         return Decision(
             decision_id=row["decision_id"],
             person_id=row["person_id"],
+            tenant_id=row["tenant_id"] if "tenant_id" in keys else "local",
             model_version=row["model_version"],
+            model_artifact_sha256=(
+                row["model_artifact_sha256"]
+                if "model_artifact_sha256" in keys
+                else None
+            ),
+            feature_transform_version=(
+                row["feature_transform_version"]
+                if "feature_transform_version" in keys
+                else None
+            ),
             score=row["score"],
             probability=row["probability"],
             outcome=DecisionOutcome(row["outcome"]),
@@ -121,6 +193,16 @@ class SqliteDecisionStore:
             ead=float(row["ead"]) if "ead" in keys else 10_000.0,
             expected_loss=float(row["expected_loss"]) if "expected_loss" in keys else 0.0,
             policy_version=row["policy_version"] if "policy_version" in keys else "policy-v1",
+            policy_config=(
+                json.loads(row["policy_config"])
+                if "policy_config" in keys
+                else {}
+            ),
+            policy_config_sha256=(
+                row["policy_config_sha256"]
+                if "policy_config_sha256" in keys
+                else None
+            ),
             override=bool(row["override"]),
             override_by=row["override_by"],
             override_reason=row["override_reason"],

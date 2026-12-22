@@ -190,7 +190,10 @@ export const api = {
   replay: (id: string) =>
     request<Record<string, unknown>>(
       `/decisions/${encodeURIComponent(id)}/replay`,
-      { method: "POST" }
+      {
+        method: "POST",
+        body: JSON.stringify({ mode: "counterfactual" }),
+      }
     ),
 
   fpaInvestigate: (body: {
