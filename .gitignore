@@ -52,7 +52,10 @@ htmlcov/
 .env.*.local
 
 # Data & models (keep only fixtures under tests/)
-data/
+/data/*
+!/data/applicant/
+/data/applicant/*
+!/data/applicant/guide-fa-v1.md
 !tests/fixtures/
 models/
 artifacts/

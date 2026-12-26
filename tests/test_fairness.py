@@ -41,3 +41,13 @@ def test_person_collapse():
     r = four_fifths_and_eo(person_ids, y_true, y_prob, protected)
     assert r.n_persons_a == 1
     assert r.n_persons_b == 1
+
+def test_undefined_fairness_is_unreliable_even_for_large_groups():
+    people = np.arange(100)
+    groups = people % 2
+    no_approvals = four_fifths_and_eo(people, np.zeros(100), np.ones(100), groups)
+    assert not no_approvals.reliable
+    assert "approval" in no_approvals.note.lower()
+    no_goods = four_fifths_and_eo(people, groups, np.zeros(100), groups)
+    assert not no_goods.reliable
+    assert "opportunity" in no_goods.note.lower()

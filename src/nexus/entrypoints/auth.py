@@ -47,7 +47,7 @@ def require_principal(
         return Principal(
             subject="local-development",
             tenant_id=os.getenv("NEXUS_DEV_TENANT_ID", "local"),
-            scopes=frozenset({"*"}),
+            scopes=frozenset(os.getenv("NEXUS_DEV_SCOPES", "*").split()),
             development=True,
         )
     if mode != "oidc":
@@ -115,7 +115,9 @@ def require_scope(scope: str) -> Callable[..., Principal]:
     def dependency(
         principal: Annotated[Principal, Depends(require_principal)],
     ) -> Principal:
-        if not principal.development and scope not in principal.scopes:
+        if scope not in principal.scopes and not (
+            principal.development and "*" in principal.scopes
+        ):
             raise HTTPException(status_code=403, detail="Insufficient permission")
         return principal
 

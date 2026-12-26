@@ -27,7 +27,9 @@ export default function MonitoringPage({ champion, error }: Props) {
       <div className="demo-banner" role="note">
         این نسخه API زنده پایش رانشی یا برچسب‌های دیررس ندارد. شاخص‌ها تصویر وضعیت لحظه‌ای عملیاتی نیستند.
       </div>
-      {error && <p className="inline-error" role="alert">دریافت شاخص‌ها ناموفق بود: {error}</p>}
+      {error === "unregistered" ? (
+        <p className="loading-state" role="status">هنوز مدلی برای این سازمان ثبت نشده است. پس از تأیید و ثبت مدل، شاخص‌های آن اینجا نمایش داده می‌شوند.</p>
+      ) : error && <p className="inline-error" role="alert">دریافت اطلاعات مدل ممکن نشد. اتصال و دسترسی خود را بررسی کنید.</p>}
       {!champion && !error && <p className="loading-state">در حال دریافت شاخص‌های مدل…</p>}
       {champion && (
         <section className="workspace-panel">

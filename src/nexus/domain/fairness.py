@@ -86,21 +86,21 @@ def four_fifths_and_eo(
     rate_a, tpr_a, n_a = _rates(mask_a)
     rate_b, tpr_b, n_b = _rates(mask_b)
 
-    ratio = (
-        1.0
-        if max(rate_a, rate_b) < 1e-9
-        else min(rate_a, rate_b) / max(rate_a, rate_b)
-    )
+    ratio = 1.0 if max(rate_a, rate_b) < 1e-9 else min(rate_a, rate_b) / max(rate_a, rate_b)
 
     reliable = n_a >= MIN_GROUP_PERSONS and n_b >= MIN_GROUP_PERSONS
     note = (
         ""
         if reliable
-        else (
-            f"Group sizes below minimum ({MIN_GROUP_PERSONS}): "
-            f"n_a={n_a}, n_b={n_b}"
-        )
+        else (f"Group sizes below minimum ({MIN_GROUP_PERSONS}): n_a={n_a}, n_b={n_b}")
     )
+
+    if reliable and not approved[mask_a | mask_b].any():
+        reliable = False
+        note = "Approval ratio undefined because neither group has approvals"
+    if reliable and any(not (mask & (bad == 0)).any() for mask in (mask_a, mask_b)):
+        reliable = False
+        note = "Opportunity gap undefined because a group has no non-defaulting people"
 
     return FairnessResult(
         four_fifths_ratio=float(ratio),

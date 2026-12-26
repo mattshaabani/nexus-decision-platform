@@ -58,12 +58,12 @@ def log_scorecard_run(
     card_path.write_text(model_card_markdown, encoding="utf-8")
     mlflow.log_artifact(str(card_path))
 
-    # Scorecard domain object (pickle)
-    import pickle
+    # Upload exactly the evaluated artifact. Never reserialize over a registered file.
+    import hashlib
 
     pkl_path = artifact_dir / f"scorecard_{gate.model_version}.pkl"
-    with open(pkl_path, "wb") as f:
-        pickle.dump(scorecard, f)
+    if hashlib.sha256(pkl_path.read_bytes()).hexdigest() != gate.candidate_artifact_hash:
+        raise ValueError("Scorecard artifact does not match the evaluation")
     mlflow.log_artifact(str(pkl_path))
 
     return mlflow.active_run().info.run_id

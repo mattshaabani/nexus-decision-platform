@@ -10,7 +10,9 @@ __pycache__
 htmlcov
 .coverage
 mlruns
-data
+data/*
+!data/applicant/
+data/applicant/*
 models
 artifacts
 *.md
@@ -21,3 +23,6 @@ tests
 .env.*
 *.ipynb
 .ipynb_checkpoints
+!data/applicant/guide-fa-v1.md
+frontend/node_modules/
+.playwright-cli/

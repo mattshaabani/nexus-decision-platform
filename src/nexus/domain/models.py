@@ -29,6 +29,14 @@ class GateStatus(StrEnum):
     ERROR = "error"
 
 
+class PlanSnapshot(BaseModel):
+    """Fictional contract terms captured independently of credit risk."""
+
+    plan_id: str
+    installments: int
+    guarantee_required: bool
+
+
 class Decision(BaseModel):
     """A single regulated decision with full audit context."""
 
@@ -49,6 +57,7 @@ class Decision(BaseModel):
     policy_version: str = "policy-v1"
     policy_config: dict[str, float] = Field(default_factory=dict)
     policy_config_sha256: str | None = None
+    plan: PlanSnapshot | None = None
     override: bool = False
     override_by: str | None = None
     override_reason: str | None = None

@@ -2,6 +2,10 @@
 
 22 December 2026 · Initial product audit and proposed delivery plan
 
+## Implementation update
+
+The applicant now uses a limited response, Persian guidance and a retry key. The provider queue reads recent tenant decisions, and operators can choose either replay mode. [Local provider checks](provider-integration.md) are available for synthetic integration rehearsals. The table below records the initial audit. The development preview offers two fictional installment plans with separate guarantee terms. Live provider sign-in validation, provider approval and a timed pitch rehearsal remain open.
+
 ## Decision
 
 Pitch a provider pilot around one question. Can a support lead explain a guarantee request from the exact decision that an applicant received? Start with Iranian BNPL providers operating multiple plans. Risk owns the rules, support handles questions and engineering must approve integration. Applicants need a clear next step in Persian. Defer expansion into bank lending and FP&A until a provider confirms this problem is worth solving.

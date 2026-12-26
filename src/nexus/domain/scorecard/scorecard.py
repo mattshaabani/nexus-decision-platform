@@ -55,13 +55,17 @@ class Scorecard:
 
     def predict_proba(self, df: pd.DataFrame) -> np.ndarray:
         """P(bad) for each row."""
-        X = self._woe_matrix(df)
+        return self._probabilities(self._woe_matrix(df))
+
+    def _probabilities(self, X: np.ndarray) -> np.ndarray:
         logits = self.intercept + X @ np.array([self.coefficients[f] for f in self.features])
         return np.asarray(expit(logits), dtype=float)
 
     def score(self, df: pd.DataFrame) -> np.ndarray:
         """Scaled score (higher = better / lower risk)."""
-        p = self.predict_proba(df)
+        return self._scaled(self.predict_proba(df))
+
+    def _scaled(self, p: np.ndarray) -> np.ndarray:
         # avoid 0/1
         p = np.clip(p, 1e-6, 1 - 1e-6)
         odds = (1 - p) / p  # good:bad
@@ -69,14 +73,16 @@ class Scorecard:
 
     def reason_codes(self, row: pd.Series, top_k: int = 3) -> tuple[str, ...]:
         """Top-k adverse drivers with human-readable codes."""
+        return self._reasons(self._woe_matrix(row.to_frame().T)[0], top_k)
+
+    def _reasons(self, values: np.ndarray, top_k: int) -> tuple[str, ...]:
         label_map = {
             "utilisation": "HIGH_UTILISATION",
             "income": "LOW_INCOME",
             "age": "AGE_BAND",
         }
         contribs: list[tuple[str, float]] = []
-        for f in self.features:
-            woe = float(self.binnings[f].transform(pd.Series([row[f]]))[0])
+        for f, woe in zip(self.features, values, strict=True):
             beta = self.coefficients[f]
             # higher beta*woe → higher P(bad) → more adverse
             contribs.append((f, beta * woe))
@@ -90,10 +96,11 @@ class Scorecard:
         return tuple(codes)
 
     def score_one(self, row: pd.Series, top_k: int = 3) -> ScorecardResult:
-        df = row.to_frame().T
-        sc = float(self.score(df)[0])
-        pr = float(self.predict_proba(df)[0])
-        rc = self.reason_codes(row, top_k=top_k)
+        matrix = self._woe_matrix(row.to_frame().T)
+        probabilities = self._probabilities(matrix)
+        sc = float(self._scaled(probabilities)[0])
+        pr = float(probabilities[0])
+        rc = self._reasons(matrix[0], top_k)
         return ScorecardResult(score=sc, probability=pr, reason_codes=rc)
 
 def fit_scorecard(

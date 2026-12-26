@@ -1,0 +1,38 @@
+async page=>{
+ const app="http://127.0.0.1:5173";
+ const session=await (await page.request.get("http://127.0.0.1:8000/session")).json();
+ if(!session.development||session.tenant_id!=="preview")throw Error("Isolated preview required");
+ const pause=(ms=1200)=>page.waitForTimeout(ms);
+ const visit=async path=>{await page.goto(app+path);await page.locator("h1").first().waitFor({timeout:5000});await pause()};
+ const field=n=>page.locator("form input").nth(n);
+ const set=async(n,v)=>{await field(n).fill(v);await pause(750)};
+ const submit=async()=>{await page.locator("form button").first().click();await pause()};
+ const report={};
+ await page.bringToFront();
+ await page.setViewportSize({width:1120,height:770});
+ await visit("/decisioning");
+ await set(0,"demo-live-42");
+ await set(2,"17");await submit();report.age=await field(2).evaluate(e=>e.validity.rangeUnderflow);
+ await set(2,"40");await set(3,"1.2");await submit();report.usage=await field(3).evaluate(e=>e.validity.rangeOverflow);
+ await set(3,"0.25");await set(1,"70000");await set(4,"15000");await submit();
+ report.score=await page.locator(".record-id").isVisible();
+ await visit("/policy");await set(0,"۲۲");await submit();report.invalidPolicy=await page.locator("[role=alert]").isVisible();
+ await set(1,"۲۸");await submit();report.impact=await page.locator(".impact-summary").innerText({timeout:5000});await pause(1800);
+ await page.locator(".policy-lab button").last().click();await pause();
+ await visit("/fpa");await set(1,"0.065");await set(2,"0.039");await set(3,"2026-Q4");await submit();
+ report.fpa=await page.locator(".analysis-copy").isVisible();
+ await visit("/applications");
+ await page.locator(".case-search select").first().selectOption("person_id");
+ await set(0,"provider-demo-731");await submit();
+ await page.locator(".case-search select").last().selectOption("decline");await pause();
+ report.filtered=await page.locator(".ledger-row").count();
+ await page.locator(".case-search button").last().click();await pause();
+ await page.locator(".ledger-row").first().click();await pause();
+ await page.locator("#agent-question").fill("Which policy explains this decision?");await pause();
+ await page.locator(".agent-question-form button").click();await pause(1800);
+ report.support=await page.locator(".agent-answer-text").isVisible();
+ await page.getByText("مقایسه با شرایط فعلی",{exact:true}).click();await pause();
+ report.replay=await page.locator(".replay-result").innerText({timeout:5000});
+ await page.locator(".replay-result").scrollIntoViewIfNeeded();await pause();
+ return report;
+}

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterator, Mapping
 from typing import Any, Protocol, runtime_checkable
 
 from nexus.domain.models import Decision, GateResult, ModelCard
@@ -34,12 +35,36 @@ class ChampionStorePort(Protocol):
 
 @runtime_checkable
 class DecisionStorePort(Protocol):
+    def guarantee_history(self, tenant_id: str, decision_id: str) -> list[dict]: ...
+    def record_guarantee(
+        self, tenant_id: str, decision_id: str, actor: str, status: str, revision: int
+    ) -> bool: ...
     def save(self, decision: Decision) -> None: ...
-    def get(self, decision_id: str) -> Decision | None: ...
-    def list_by_person(self, person_id: str, limit: int = 100) -> list[Decision]: ...
+    def get_request(self, tenant_id: str, key: str) -> Decision | None: ...
+    def save_once(self, decision: Decision, key: str | None) -> Decision: ...
+    def search(
+        self,
+        tenant_id: str,
+        limit: int,
+        *,
+        person_id: str | None = None,
+        decision_id: str | None = None,
+        outcome: str | None = None,
+        guarantee_required: bool | None = None,
+        before: tuple[str, str] | None = None,
+    ) -> list[dict]: ...
+    def recent(self, tenant_id: str, limit: int) -> list[dict]: ...
+    def get(self, decision_id: str, tenant_id: str) -> Decision | None: ...
+    def list_by_person(self, person_id: str, limit: int, tenant_id: str) -> list[Decision]: ...
 
 
 @runtime_checkable
 class QualityGatePort(Protocol):
     def evaluate(self, model_version: str, metrics: dict[str, float]) -> GateResult: ...
     def produce_model_card(self, model_version: str, gate_result: GateResult) -> ModelCard: ...
+
+
+class ProviderSource(Protocol):
+    """One provider-controlled stream. Each implementation owns connection cleanup."""
+
+    def rows(self) -> Iterator[Mapping[str, object]]: ...

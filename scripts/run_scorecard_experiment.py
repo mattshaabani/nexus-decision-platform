@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import argparse
 import hashlib
 import os
 import pickle
@@ -16,10 +17,12 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
 from nexus.adapters.champion_store import ChampionStore
-from nexus.adapters.config_loader import load_gate_thresholds
-from nexus.adapters.mlflow_registry import log_scorecard_run, start_run
+from nexus.adapters.config_loader import load_gate_thresholds, load_policy_config
+from nexus.adapters.provider_policy import PolicyDocument
 from nexus.adapters.sqlite_decision_store import SqliteDecisionStore
 from nexus.application.promote import evaluate_challenger, promote_if_passed
+from nexus.application.scoring import score_application
+from nexus.domain.cohorts import evaluate_cohorts, render_cohorts
 from nexus.domain.evaluation import (
     bootstrap_gini_person_clustered,
     evaluate_predictions,
@@ -28,7 +31,6 @@ from nexus.domain.evaluation import (
 )
 from nexus.domain.fairness import four_fifths_and_eo
 from nexus.domain.model_card import build_model_card, render_model_card_markdown
-from nexus.domain.models import Decision, DecisionOutcome
 from nexus.domain.monitoring import monitor_scores
 from nexus.domain.scorecard import fit_scorecard
 
@@ -73,8 +75,31 @@ def make_synthetic(n: int = 3000, seed: int = 42, n_persons: int = 1000) -> pd.D
     )
 
 
+def save_candidate(path: Path, payload: bytes) -> None:
+    """Never replace a previously published version with different bytes."""
+    try:
+        with path.open("xb") as stream:
+            stream.write(payload)
+    except FileExistsError:
+        if path.read_bytes() != payload:
+            raise ValueError(
+                f"Different model already exists at {path}. Use a new version."
+            ) from None
+
+
 seed = 42
+
+
 def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--evaluate-only",
+        action="store_true",
+        help="Evaluate without writing artifacts, promotion, audit logs or MLflow",
+    )
+    args = parser.parse_args()
+    policy, version = PolicyDocument.model_validate(load_policy_config()).snapshot()
+
     print("1. Generate synthetic data")
     df = make_synthetic(seed=seed)
 
@@ -112,8 +137,7 @@ def main() -> int:
 
     ev = evaluate_predictions(y_oot, proba, person_ids=pids)
     print(
-        f"   Gini={ev.gini:.4f}  Brier={ev.brier:.4f}  "
-        f"n_obs={ev.n_obs}  n_persons={ev.n_persons}"
+        f"   Gini={ev.gini:.4f}  Brier={ev.brier:.4f}  n_obs={ev.n_obs}  n_persons={ev.n_persons}"
     )
     print(f"   score range: {scores.min():.1f} – {scores.max():.1f}")
 
@@ -124,9 +148,7 @@ def main() -> int:
         live_scores=scores,
         live_y=y_oot,
         live_proba=proba,
-        baseline_gini=evaluate_predictions(
-            train["default"].values, sc.predict_proba(train)
-        ).gini,
+        baseline_gini=evaluate_predictions(train["default"].values, sc.predict_proba(train)).gini,
         psi_threshold=0.20,
         gini_drop_max=0.08,
     )
@@ -140,31 +162,41 @@ def main() -> int:
     else:
         print("   no alerts")
 
-
     print("4c. Retrain policy")
     from nexus.domain.retrain_policy import evaluate_retrain_triggers
 
-    retrain = evaluate_retrain_triggers(
-        mon, psi_trigger=0.20, gini_drop_trigger=0.08
-    )
+    retrain = evaluate_retrain_triggers(mon, psi_trigger=0.20, gini_drop_trigger=0.08)
     print(f"   should_retrain={retrain.should_retrain}")
     for r in retrain.reasons:
         print(f"   reason: {r}")
 
-
     boot = bootstrap_gini_person_clustered(y_oot, proba, pids, n_boot=200, seed=seed)
     print(
-        f"   Gini 95% CI (person bootstrap)="
-        f"[{boot.low:.4f}, {boot.high:.4f}]  n_boot={boot.n_boot}"
+        f"   Gini 95% CI (person bootstrap)=[{boot.low:.4f}, {boot.high:.4f}]  n_boot={boot.n_boot}"
     )
 
-    print("5. Fairness (person-level)")
+    print(
+        f"5. Policy {version} approval < {policy.approve_max_pd:.2%}, "
+        f"referral < {policy.refer_max_pd:.2%}"
+    )
+    diagnostics = render_cohorts(
+        evaluate_cohorts(
+            training_people=train["person_id"].to_numpy(),
+            training_labels=train["default"].to_numpy(),
+            people=pids,
+            labels=y_oot,
+            probabilities=proba,
+            policy=policy,
+        )
+    )
+    print(diagnostics)
+    print("5b. Fairness (person-level)")
     fair = four_fifths_and_eo(
         pids,
         y_oot,
         proba,
         oot["protected"].values,
-        approve_threshold=0.5,
+        approve_threshold=policy.approve_max_pd,
     )
     print(
         f"   four_fifths={fair.four_fifths_ratio:.3f}  eo_gap={fair.eo_gap:.3f}  "
@@ -176,23 +208,25 @@ def main() -> int:
     print("6. Quality gate (champion–challenger)")
     # Serialize the exact model artifact before evaluation and bind promotion to its digest.
     out = Path("artifacts")
-    out.mkdir(exist_ok=True)
-    pkl_path = out / "scorecard_scorecard-v0.1.0.pkl"
     artifact_bytes = pickle.dumps(sc)
-    pkl_path.write_bytes(artifact_bytes)
     artifact_hash = hashlib.sha256(artifact_bytes).hexdigest()
 
     metrics = {
         "gini": ev.gini,
         "brier": ev.brier,
         "psi": mon.psi_score,
-        "four_fifths_ratio": fair.four_fifths_ratio,
-        "eo_gap": fair.eo_gap,
     }
+    if fair.reliable:
+        metrics.update(four_fifths_ratio=fair.four_fifths_ratio, eo_gap=fair.eo_gap)
     thresholds = load_gate_thresholds()
     store = ChampionStore("artifacts/champion.json")
+    model_version = "scorecard-v0.1.0"
+    baseline = out / f"scorecard_{model_version}.pkl"
+    if store.get() or (baseline.exists() and baseline.read_bytes() != artifact_bytes):
+        model_version = f"scorecard-{artifact_hash}"
+    pkl_path = out / f"scorecard_{model_version}.pkl"
     gate = evaluate_challenger(
-        "scorecard-v0.1.0",
+        model_version,
         metrics,
         store,
         thresholds=thresholds,
@@ -206,19 +240,28 @@ def main() -> int:
         for b in gate.blockers:
             print(f"   blocker: {b}")
 
+    if args.evaluate_only:
+        return 0 if gate.passed else 1
+
+    out.mkdir(exist_ok=True)
+    save_candidate(pkl_path, artifact_bytes)
     promoted = promote_if_passed(
-        "scorecard-v0.1.0",
+        model_version,
         metrics,
         gate,
         store,
         artifact_hash=artifact_hash,
-        extra={"n_oot": len(oot)},
+        extra={
+            "n_oot": len(oot),
+            "policy_version": version,
+            "approve_max_pd": policy.approve_max_pd,
+        },
     )
     print(f"   promoted={promoted}  champion_file=artifacts/champion.json")
 
     print("7. Model card")
     card = build_model_card(
-        "scorecard-v0.1.0",
+        model_version,
         gate,
         training_window="2022-01-01 → 2023-06-30",
         evaluation_window="2023-08-01 → end",
@@ -227,42 +270,41 @@ def main() -> int:
     md = render_model_card_markdown(card)
     out = Path("artifacts")
     out.mkdir(exist_ok=True)
-    card_path = out / "model_card_scorecard-v0.1.0.md"
+    card_path = out / f"model_card_{model_version}.md"
+    md += (
+        f"\n## Policy used for evaluation\n\n{version} approves below "
+        f"{policy.approve_max_pd:.4%} and refers up to but excluding "
+        f"{policy.refer_max_pd:.4%}.\n"
+    )
+    md += "\n" + diagnostics
     card_path.write_text(md, encoding="utf-8")
     print(f"   written → {card_path}")
-
 
     print(f"   scorecard artifact sha256={artifact_hash} → {pkl_path}")
 
     print("8. Sample reason codes:", sc.score_one(oot.iloc[0]).reason_codes)
     print("8b. Audit log (sample 20 OOT decisions)")
     store = SqliteDecisionStore("artifacts/decisions.db")
-    for i, (_, row) in enumerate(oot.head(20).iterrows()):
-        result = sc.score_one(row)
-        outcome = (
-            DecisionOutcome.APPROVE
-            if result.probability < 0.5
-            else DecisionOutcome.DECLINE
-        )
-        store.save(
-            Decision(
-                decision_id=f"oot-{i}",
-                person_id=str(row["person_id"]),
-                model_version="scorecard-v0.1.0",
-                score=result.score,
-                probability=result.probability,
-                outcome=outcome,
-                reason_codes=list(result.reason_codes),
-                features={f: float(row[f]) for f in features},
-            )
+    for _, row in oot.head(20).iterrows():
+        score_application(
+            sc,
+            {f: float(row[f]) for f in features},
+            person_id=str(row["person_id"]),
+            model_version=model_version,
+            model_artifact_sha256=artifact_hash,
+            policy=policy,
+            policy_version=version,
+            store=store,
         )
     print("   stored 20 decisions → artifacts/decisions.db")
+
+    from nexus.adapters.mlflow_registry import log_scorecard_run, start_run
 
     print("9. MLflow logging")
     tracking = os.environ.get("MLFLOW_TRACKING_URI", "http://localhost:5000")
     with start_run(
         experiment_name="nexus-scorecard",
-        run_name="scorecard-v0.1.0",
+        run_name=model_version,
         tracking_uri=tracking,
     ):
         run_id = log_scorecard_run(
@@ -271,13 +313,15 @@ def main() -> int:
             gate=gate,
             model_card_markdown=md,
             params={
+                "policy_version": version,
+                "approve_max_pd": policy.approve_max_pd,
                 "n_train": len(train),
                 "n_oot": len(oot),
                 "n_persons_oot": ev.n_persons,
                 "seed": seed,
                 "n_rows_total": len(df),
                 "feature_list": ",".join(features),
-                "model_version": "scorecard-v0.1.0",
+                "model_version": model_version,
                 "gate_status": gate.status.value,
                 "promoted": str(promoted),
             },

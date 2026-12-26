@@ -64,15 +64,7 @@ def apply_policy(
     lgd = cfg.default_lgd
     el = expected_loss(pd, lgd, ead)
 
-    if force_refer:
-        outcome = DecisionOutcome.REFER
-    elif pd < cfg.approve_max_pd:
-        outcome = DecisionOutcome.APPROVE
-    elif pd < cfg.refer_max_pd:
-        outcome = DecisionOutcome.REFER
-    else:
-        outcome = DecisionOutcome.DECLINE
-
+    outcome = DecisionOutcome.REFER if force_refer else classify_probability(pd, cfg)
     return PolicyDecision(
         outcome=outcome,
         pd=float(pd),
@@ -81,3 +73,11 @@ def apply_policy(
         expected_loss=el,
         policy_version=policy_version or "policy-v1",
     )
+
+def classify_probability(pd: float, config: PolicyConfig) -> DecisionOutcome:
+    """Apply the same strict boundaries in scoring and policy previews."""
+    if pd < config.approve_max_pd:
+        return DecisionOutcome.APPROVE
+    if pd < config.refer_max_pd:
+        return DecisionOutcome.REFER
+    return DecisionOutcome.DECLINE

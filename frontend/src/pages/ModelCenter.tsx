@@ -1,3 +1,4 @@
+import {useAccess} from "../access";
 import { useEffect, useState } from "react";
 import type { Champion } from "../api";
 import { api } from "../api";
@@ -32,6 +33,8 @@ const benchmarkMetricLabels: Record<string, string> = {
 };
 
 export default function ModelCenter({ champion, error }: Props) {
+  const {can}=useAccess();
+  const research=can("research:run");
   const [benchmark, setBenchmark] = useState<ResearchCreditBenchmark | null>(null);
   const [benchmarkError, setBenchmarkError] = useState<string | null>(null);
   const [benchmarkLoading, setBenchmarkLoading] = useState(true);
@@ -41,6 +44,7 @@ export default function ModelCenter({ champion, error }: Props) {
   const [benchmarkScoring, setBenchmarkScoring] = useState(false);
 
   useEffect(() => {
+    if(!research)return;
     let active = true;
     api
       .researchCreditBenchmark()
@@ -58,7 +62,7 @@ export default function ModelCenter({ champion, error }: Props) {
     return () => {
       active = false;
     };
-  }, []);
+  }, [research]);
 
   const activeBenchmarkModel =
     benchmarkModel ?? benchmark?.selected_model_key ?? "hist_gradient_boosting";
@@ -91,7 +95,9 @@ export default function ModelCenter({ champion, error }: Props) {
         </div>
         <span className="status-pill neutral">داده ارزیابی ساختگی</span>
       </section>
-      {error && <p className="inline-error" role="alert">دریافت اطلاعات مدل ناموفق بود: {error}</p>}
+      {error === "unregistered" ? (
+        <p className="loading-state" role="status">هنوز مدلی برای این سازمان ثبت نشده است. پس از تأیید و ثبت مدل، شاخص‌های آن اینجا نمایش داده می‌شوند.</p>
+      ) : error && <p className="inline-error" role="alert">دریافت اطلاعات مدل ممکن نشد. اتصال و دسترسی خود را بررسی کنید.</p>}
       {!champion && !error && <p className="loading-state">در حال دریافت اطلاعات مدل…</p>}
       {champion && (
         <>
@@ -124,7 +130,7 @@ export default function ModelCenter({ champion, error }: Props) {
           </section>
         </>
       )}
-      <section className="workspace-panel benchmark-panel">
+      {research&&<section className="workspace-panel benchmark-panel">
         <div className="section-heading">
           <div>
             <h2>آزمایشگاه مدل · داده عمومی</h2>
@@ -137,10 +143,10 @@ export default function ModelCenter({ champion, error }: Props) {
           احتمال نکول ماه بعد را نشان می‌دهد و تصمیم اعتباری نمی‌سازد یا تغییر نمی‌دهد.
         </div>
         {benchmarkLoading && <p className="loading-state">در حال دریافت آزمایش ثبت‌شده…</p>}
-        {benchmarkError && (
-          <p className="inline-error" role="alert">
-            دریافت یا اجرای آزمایش پژوهشی ناموفق بود: {benchmarkError}
-          </p>
+        {benchmarkError?.includes("Research benchmark is not trained") ? (
+          <p className="loading-state" role="status">نتایج آزمایش پژوهشی هنوز آماده نیست. این بخش برای ارزیابی درخواست‌ها لازم نیست.</p>
+        ) : benchmarkError && (
+          <p className="inline-error" role="alert">اجرای آزمایش پژوهشی ممکن نشد. اتصال و دسترسی خود را بررسی کنید.</p>
         )}
         {benchmark && (
           <>
@@ -255,7 +261,7 @@ export default function ModelCenter({ champion, error }: Props) {
             </p>
           </>
         )}
-      </section>
+      </section>}
     </div>
   );
 }

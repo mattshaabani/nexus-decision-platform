@@ -21,12 +21,14 @@ FROM python:3.12-slim AS runtime
 WORKDIR /app
 
 # Non-root user
-RUN useradd --create-home --shell /bin/bash nexus
+RUN useradd --create-home --shell /bin/bash nexus && install -d -o nexus -g nexus /app/artifacts
 USER nexus
 
 COPY --from=builder /install /usr/local
 COPY --chown=nexus:nexus src/ ./src/
 COPY --chown=nexus:nexus scripts/ ./scripts/
+COPY --chown=nexus:nexus config/policy_v1.yaml config/gate_thresholds.yaml ./config/
+COPY --chown=nexus:nexus data/applicant/guide-fa-v1.md ./data/applicant/
 
 ENV PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \

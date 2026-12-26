@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import math
+import os
 import pickle
 import re
 import uuid
@@ -15,25 +16,37 @@ from typing import Annotated, Any, Literal
 
 import numpy as np
 import pandas as pd
-from fastapi import Depends, FastAPI, HTTPException
+from fastapi import Depends, FastAPI, Header, HTTPException, Query
+from fastapi.exception_handlers import request_validation_exception_handler
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.requests import Request
+from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, Field
 
 from nexus import __version__
 from nexus.adapters.champion_store import ChampionStore
 from nexus.adapters.config_loader import load_policy_config
 from nexus.adapters.jina_retriever import build_policy_retriever
-from nexus.adapters.llm_echo import InMemoryCache, build_default_llm
+from nexus.adapters.llm_echo import InMemoryCache, build_llm_routes
+from nexus.adapters.policy_retriever import MarkdownPolicyRetriever
+from nexus.adapters.provider_policy import PolicyDocument, read_policy, tenant_directory
 from nexus.adapters.scorecard_loader import ScorecardLoader, ScorecardSnapshot
 from nexus.adapters.sqlite_agent_audit import SqliteAgentAuditStore
 from nexus.adapters.sqlite_decision_store import SqliteDecisionStore
+from nexus.application.applicant_guide import answer_question, guidance
 from nexus.application.fpa_investigate import investigate_variance
+from nexus.application.plan_support import guarantee_answer
+from nexus.application.policy_preview import compare_thresholds
 from nexus.application.replay import replay_decision
 from nexus.application.scoring import score_application
 from nexus.domain.llm_gateway import LLMMessage, LLMRequest
-from nexus.domain.policy import PolicyConfig
+from nexus.domain.models import Decision, PlanSnapshot
+from nexus.domain.policy import PolicyConfig, policy_config_fingerprint
+from nexus.domain.ports import DecisionStorePort
+from nexus.domain.provider import FeatureSnapshot
 from nexus.domain.uci_credit_benchmark import RAW_FEATURES, engineer_features
-from nexus.entrypoints.auth import Principal, require_scope
+from nexus.entrypoints.auth import Principal, require_principal, require_scope
 
 
 @asynccontextmanager
@@ -55,9 +68,23 @@ app = FastAPI(
 )
 
 
+@app.exception_handler(RequestValidationError)
+async def validation_error(request: Request, exc: RequestValidationError) -> JSONResponse:
+    if request.url.path in {
+        "/applications", "/applications/guidance", "/score", "/decisions/search"
+    }:
+        # Never reflect submitted values, arbitrary field names or headers.
+        return JSONResponse({"detail": "Invalid request fields or format"}, status_code=422)
+    return await request_validation_exception_handler(request, exc)
+
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["http://localhost:5173", "http://127.0.0.1:5173"],
+    allow_origins=[
+        origin.strip() for origin in os.getenv(
+            "NEXUS_BROWSER_ORIGINS", "http://localhost:5173,http://127.0.0.1:5173"
+        ).split(",") if origin.strip() and origin.strip() != "*"
+    ],
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -67,27 +94,34 @@ SCORECARD_PATH = Path("artifacts/scorecard_scorecard-v0.1.0.pkl")
 MODEL_VERSION = "scorecard-v0.1.0"
 BENCHMARK_DIR = Path("artifacts/research/uci-credit-card-clients")
 BENCHMARK_SUMMARY_PATH = BENCHMARK_DIR / "summary.json"
-_store = SqliteDecisionStore("artifacts/decisions.db")
+_store: DecisionStorePort = SqliteDecisionStore("artifacts/decisions.db")
 _llm_cache = InMemoryCache()
-_llm = build_default_llm(_llm_cache)
+_llm, _guide_llm = build_llm_routes(_llm_cache)
 _agent_audit = SqliteAgentAuditStore("artifacts/agent_audit.db")
+_guide = MarkdownPolicyRetriever("data/applicant")
 _retriever = build_policy_retriever("data/policy")
 _champion_store = ChampionStore("artifacts/champion.json")
 _scorecard_loader = ScorecardLoader(_champion_store, SCORECARD_PATH, MODEL_VERSION)
 _tenant_model_loaders: dict[str, ScorecardLoader] = {}
 
 
+def _active_policy(principal: Principal) -> tuple[PolicyConfig, str]:
+    try:
+        if principal.development:
+            return PolicyDocument.model_validate(load_policy_config()).snapshot()
+        return read_policy(tenant_directory(principal.tenant_id) / "policy.json")
+    except (OSError, ValueError, RecursionError):
+        raise HTTPException(status_code=503, detail="Decision policy unavailable") from None
+
+
 def _tenant_store(tenant_id: str) -> ChampionStore:
-    tenant_key = hashlib.sha256(tenant_id.encode("utf-8")).hexdigest()
-    tenant_dir = Path("artifacts") / "tenants" / tenant_key
-    return ChampionStore(tenant_dir / "champion.json")
+    return ChampionStore(tenant_directory(tenant_id) / "champion.json")
 
 
 def _tenant_model_loader(tenant_id: str) -> ScorecardLoader:
     loader = _tenant_model_loaders.get(tenant_id)
     if loader is None:
-        tenant_key = hashlib.sha256(tenant_id.encode("utf-8")).hexdigest()
-        tenant_dir = Path("artifacts") / "tenants" / tenant_key
+        tenant_dir = tenant_directory(tenant_id)
         loader = ScorecardLoader(
             ChampionStore(tenant_dir / "champion.json"),
             tenant_dir / "scorecard_unregistered.pkl",
@@ -110,12 +144,25 @@ def _load_model_snapshot(principal: Principal) -> ScorecardSnapshot:
         ) from exc
 
 
-class ScoreRequest(BaseModel):
-    person_id: str = Field(..., min_length=1, max_length=128)
-    income: float = Field(..., gt=0, le=10_000_000)
-    age: float = Field(..., ge=18, le=100)
-    utilisation: float = Field(..., ge=0, le=1)
+class ApplicationRequest(FeatureSnapshot):
     ead: float = Field(default=10_000.0, gt=0, le=50_000_000)
+
+
+class ApplicantSubmission(ApplicationRequest):
+    plan_id: Literal["short-v1", "extended-v1"] | None = None
+
+
+DEMO_PLANS = {
+    plan.plan_id: plan for plan in (
+        PlanSnapshot(plan_id="short-v1", installments=4, guarantee_required=False),
+        PlanSnapshot(plan_id="extended-v1", installments=12, guarantee_required=True),
+    )
+}
+
+
+class ScoreRequest(ApplicationRequest):
+    model_config = {"str_strip_whitespace": True}
+    person_id: str = Field(..., min_length=1, max_length=128)
 
 
 class ScoreResponse(BaseModel):
@@ -142,6 +189,19 @@ def health() -> dict[str, str]:
     return {"status": "ok", "version": __version__}
 
 
+@app.get("/session")
+def session(
+    principal: Annotated[Principal, Depends(require_principal)],
+    response: Response,
+) -> dict:
+    response.headers["Cache-Control"] = "no-store"
+    return {
+        "development": principal.development,
+        "tenant_id": principal.tenant_id,
+        "scopes": sorted(principal.scopes),
+    }
+
+
 @app.get("/support/status")
 def support_status(
     _principal: Annotated[Principal, Depends(require_scope("support:status"))],
@@ -150,6 +210,7 @@ def support_status(
         "llm_mode": _llm.mode,
         "llm_provider": _llm.provider,
         "llm_data_egress_enabled": _llm.mode == "external-configured",
+        "guide_llm_mode": _guide_llm.mode,
         "retrieval_backend": _retriever.backend,
         "policy_chunk_count": len(_retriever.chunks),
     }
@@ -175,6 +236,78 @@ def root() -> dict[str, str]:
     }
 
 
+class Thresholds(BaseModel):
+    model_config = {"extra": "forbid", "strict": True, "allow_inf_nan": False}
+    approve_max_pd: float = Field(ge=0, le=1)
+    refer_max_pd: float = Field(ge=0, le=1)
+
+
+class PreviewRequest(BaseModel):
+    model_config = {"extra": "forbid"}
+    proposed: Thresholds | None = None
+
+
+@app.post("/policy/preview")
+def preview_policy(
+    req: PreviewRequest,
+    principal: Annotated[Principal, Depends(require_scope("policy:preview"))],
+) -> dict:
+    current, version = _active_policy(principal)
+    proposed = current
+    if req.proposed is not None:
+        if req.proposed.approve_max_pd >= req.proposed.refer_max_pd:
+            raise HTTPException(status_code=422, detail="Invalid threshold order")
+        proposed = PolicyConfig(**req.proposed.model_dump(), default_lgd=current.default_lgd)
+    try:
+        result = compare_thresholds(_store, principal.tenant_id, current, proposed)
+    except ValueError:
+        raise HTTPException(status_code=409, detail="Invalid cohort") from None
+    return {
+        **result,
+        "version": version,
+        "current": Thresholds.model_validate(current, from_attributes=True),
+        "proposed": Thresholds.model_validate(proposed, from_attributes=True),
+    }
+
+
+@app.get("/decisions")
+def recent_decisions(
+    principal: Annotated[Principal, Depends(require_scope("decision:read"))],
+    limit: Annotated[int, Query(ge=1, le=100)] = 100,
+) -> list[dict]:
+    return _store.recent(principal.tenant_id, limit)
+
+
+class DecisionSearch(BaseModel):
+    model_config = {"extra": "forbid"}
+    person_id: str | None = Field(default=None, min_length=1, max_length=128)
+    decision_id: str | None = Field(default=None, min_length=1, max_length=128)
+    outcome: Literal["approve", "refer", "decline"] | None = None
+    guarantee_required: bool | None = Field(default=None, strict=True)
+    before: tuple[
+        Annotated[str, Field(max_length=64)], Annotated[str, Field(max_length=128)]
+    ] | None = None
+    limit: int = Field(default=25, ge=1, le=100)
+
+
+@app.post("/decisions/search")
+def search_decisions(
+    req: DecisionSearch,
+    principal: Annotated[Principal, Depends(require_scope("decision:read"))],
+) -> dict:
+    """Keep provider references out of request URLs and page without offsets."""
+    rows = _store.search(
+        principal.tenant_id, req.limit + 1, person_id=req.person_id,
+        decision_id=req.decision_id, outcome=req.outcome, before=req.before,
+        guarantee_required=req.guarantee_required,
+    )
+    cursor = None
+    if len(rows) > req.limit:
+        rows.pop()
+        cursor = (rows[-1]["created_at"], rows[-1]["decision_id"])
+    return {"items": rows, "next": cursor}
+
+
 @app.get("/decisions/{decision_id}")
 def get_decision(
     decision_id: str,
@@ -183,6 +316,16 @@ def get_decision(
     decision = _store.get(decision_id, principal.tenant_id)
     if decision is None:
         raise HTTPException(status_code=404, detail="Decision not found")
+    thresholds = None
+    if decision.policy_config and decision.policy_config_sha256:
+        try:
+            stored, _ = PolicyDocument.model_validate(
+                {**decision.policy_config, "policy_version": decision.policy_version}
+            ).snapshot()
+            if policy_config_fingerprint(stored) == decision.policy_config_sha256:
+                thresholds = decision.policy_config
+        except ValueError:
+            pass  # Legacy snapshots may not carry the current policy schema.
     return {
         "decision_id": decision.decision_id,
         "person_id": decision.person_id,
@@ -193,54 +336,141 @@ def get_decision(
         "reason_codes": list(decision.reason_codes),
         "features": decision.features,
         "override": decision.override,
+        "plan": decision.plan,
+        "guarantee_history": _store.guarantee_history(principal.tenant_id, decision_id)
+        if decision.plan and decision.plan.guarantee_required and decision.outcome == "approve"
+        else [],
         "created_at": decision.created_at.isoformat(),
         "lgd": decision.lgd,
         "ead": decision.ead,
         "expected_loss": decision.expected_loss,
         "policy_version": decision.policy_version,
+        "policy_config": thresholds,
     }
+
+
+class GuaranteeUpdate(BaseModel):
+    model_config = {"extra": "forbid", "strict": True}
+    revision: int = Field(ge=0)
+    status: Literal["received", "verified", "correction"]
+
+
+@app.post("/decisions/{decision_id}/guarantee")
+def review_guarantee(
+    decision_id: str,
+    req: GuaranteeUpdate,
+    principal: Annotated[Principal, Depends(require_scope("guarantee:review"))],
+    _reader: Annotated[Principal, Depends(require_scope("decision:read"))],
+) -> list[dict]:
+    tenant = principal.tenant_id
+    decision = _store.get(decision_id, tenant)
+    if decision is None:
+        raise HTTPException(status_code=404, detail="Decision not found")
+    if decision.outcome != "approve" or not decision.plan or not decision.plan.guarantee_required:
+        raise HTTPException(status_code=409, detail="Guarantee review does not apply")
+    history = _store.guarantee_history(tenant, decision_id)
+    current = history[-1]["status"] if history else "pending"
+    allowed = {
+        "pending": {"received"},
+        "received": {"verified", "correction"},
+        "correction": {"received"},
+        "verified": set(),
+    }
+    if req.revision != len(history) or req.status not in allowed[current]:
+        raise HTTPException(status_code=409, detail="Check the latest guarantee status")
+    if not _store.record_guarantee(tenant, decision_id, principal.subject, req.status,
+                                   req.revision):
+        raise HTTPException(status_code=409, detail="Guarantee status changed")
+    return _store.guarantee_history(tenant, decision_id)
+
+
+RequestKey = Annotated[uuid.UUID | None, Header(alias="Idempotency-Key")]
 
 
 @app.post("/score", response_model=ScoreResponse)
 def score(
     req: ScoreRequest,
     principal: Annotated[Principal, Depends(require_scope("decision:create"))],
+    key: RequestKey = None,
 ) -> ScoreResponse:
+    decision = _submit(req, principal, f"score:{key}" if key else None)
+    return ScoreResponse.model_validate(decision, from_attributes=True)
+
+
+def _submit(
+    req: ScoreRequest, principal: Principal, key: str | None, plan: PlanSnapshot | None = None
+) -> Decision:
+    features = {"income": req.income, "age": req.age, "utilisation": req.utilisation}
+
+    def checked(decision: Decision) -> Decision:
+        if (
+            decision.person_id != req.person_id
+            or decision.features != features
+            or decision.ead != req.ead
+            or decision.plan != plan
+        ):
+            raise HTTPException(status_code=409, detail="Request key reused with different data")
+        return decision
+
+    if key and (existing := _store.get_request(principal.tenant_id, key)):
+        return checked(existing)
     snapshot = _load_model_snapshot(principal)
-    policy_config = load_policy_config()
+    policy, policy_version = _active_policy(principal)
     decision = score_application(
         snapshot.scorecard,
-        {
-            "income": req.income,
-            "age": req.age,
-            "utilisation": req.utilisation,
-        },
+        features,
         person_id=req.person_id,
         tenant_id=principal.tenant_id,
         model_version=snapshot.model_version,
         model_artifact_sha256=snapshot.artifact_sha256,
         ead=req.ead,
-        policy=PolicyConfig(
-            approve_max_pd=float(policy_config["approve_max_pd"]),
-            refer_max_pd=float(policy_config["refer_max_pd"]),
-            default_lgd=float(policy_config["default_lgd"]),
+        policy=policy,
+        policy_version=policy_version,
+    )
+    return checked(_store.save_once(decision.model_copy(update={"plan": plan}), key))
+
+
+@app.post("/applications")
+def apply_for_credit(
+    req: ApplicantSubmission,
+    principal: Annotated[Principal, Depends(require_scope("application:create"))],
+    key: RequestKey = None,
+) -> dict:
+    if req.plan_id and not principal.development:
+        raise HTTPException(status_code=403, detail="Demo plans require development mode")
+    result = _submit(
+        ScoreRequest(
+            person_id=f"applicant-demo-{key or uuid.uuid4()}",
+            **req.model_dump(exclude={"plan_id"}),
         ),
-        policy_version=str(policy_config["policy_version"]),
-        store=_store,
+        principal,
+        f"application:{key}" if key else None,
+        DEMO_PLANS[req.plan_id] if req.plan_id else None,
     )
-    return ScoreResponse(
-        decision_id=decision.decision_id,
-        person_id=decision.person_id,
-        model_version=decision.model_version,
-        score=decision.score,
-        probability=decision.probability,
-        outcome=decision.outcome.value,
-        reason_codes=list(decision.reason_codes),
-        lgd=decision.lgd,
-        ead=decision.ead,
-        expected_loss=decision.expected_loss,
-        policy_version=decision.policy_version,
-    )
+    return {
+        **({"plan": result.plan} if result.plan else {}),
+        "decision_id": result.decision_id,
+        "outcome": result.outcome,
+        "guidance": (
+            guidance(result.reason_codes, _guide) if result.outcome != "approve" else []
+        ),
+    }
+
+
+class GuidanceQuestion(BaseModel):
+    model_config = {"extra": "forbid"}
+    topic: Literal["amount", "review", "improve"]
+
+
+@app.post("/applications/guidance")
+def explain_next_steps(
+    req: GuidanceQuestion,
+    _principal: Annotated[Principal, Depends(require_scope("application:create"))],
+) -> dict:
+    answer = answer_question(req.topic, _guide, _guide_llm)
+    if not answer:
+        raise HTTPException(status_code=503, detail="Guidance unavailable")
+    return answer
 
 
 def _read_research_benchmark() -> dict[str, Any]:
@@ -354,10 +584,11 @@ def score_research_credit_benchmark(
 
 
 class FPARequest(BaseModel):
-    metric_name: str
+    model_config = {"str_strip_whitespace": True, "allow_inf_nan": False}
+    metric_name: str = Field(min_length=1)
     actual: float
     plan: float
-    period: str = "current"
+    period: str = Field(default="current", min_length=1)
 
 
 @app.post("/support/fpa-investigate")
@@ -427,13 +658,7 @@ def replay(
         policy_version = None
     else:
         snapshot = _load_model_snapshot(principal)
-        current_policy = load_policy_config()
-        policy = PolicyConfig(
-            approve_max_pd=float(current_policy["approve_max_pd"]),
-            refer_max_pd=float(current_policy["refer_max_pd"]),
-            default_lgd=float(current_policy["default_lgd"]),
-        )
-        policy_version = str(current_policy["policy_version"])
+        policy, policy_version = _active_policy(principal)
 
     try:
         r = replay_decision(
@@ -451,6 +676,7 @@ def replay(
         "decision_id": decision_id,
         "mode": r.mode,
         "original_outcome": original.outcome.value,
+        "original_plan": original.plan,
         "model_version": r.model_version,
         "model_artifact_sha256": r.model_artifact_sha256,
         "policy_version": r.policy_version,
@@ -474,6 +700,21 @@ def support_explain(
     decision = _store.get(req.decision_id, principal.tenant_id)
     if decision is None:
         raise HTTPException(status_code=404, detail="Decision not found")
+
+    if answer := guarantee_answer(req.question, decision):
+        _agent_audit.log_turn(
+            turn_id=str(uuid.uuid4()),
+            decision_id=decision.decision_id,
+            tenant_id=decision.tenant_id,
+            endpoint="/support/explain",
+            prompt_text=req.question,
+            tools=["get_decision", "read_plan_terms"],
+            citations=answer["citations"],
+            model=answer["model"],
+            cached=False,
+            cost_usd=0.0,
+        )
+        return answer
 
     context = (
         f"outcome={decision.outcome.value} "

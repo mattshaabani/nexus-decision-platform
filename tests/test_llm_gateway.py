@@ -59,3 +59,22 @@ def test_default_llm_does_not_hide_initialization_errors(monkeypatch):
 
     with pytest.raises(RuntimeError, match="configuration failed"):
         build_default_llm()
+
+
+def test_guide_only_routing(monkeypatch):
+    from nexus.adapters.llm_echo import build_llm_routes
+
+    monkeypatch.setenv("NEXUS_LLM_API_KEY", "fixture")
+    monkeypatch.setenv("NEXUS_LLM_SCOPE", "guide-only")
+    monkeypatch.setenv("NEXUS_LLM_MODEL", "pilot-model")
+    monkeypatch.setenv("NEXUS_ALLOW_LLM_DATA_EGRESS", "true")
+    manager, guide = build_llm_routes(InMemoryCache())
+    assert isinstance(manager, EchoLLM)
+    assert isinstance(guide, OpenAICompatibleLLM)
+    assert guide.model_cheap == "pilot-model"
+    assert manager.cache is not guide.cache
+    monkeypatch.setenv("NEXUS_LLM_SCOPE", "guide")
+    with pytest.raises(RuntimeError, match="NEXUS_LLM_SCOPE"):
+        build_llm_routes(InMemoryCache())
+    monkeypatch.setenv("NEXUS_LLM_SCOPE", "all")
+    assert all(c.mode == "external-configured" for c in build_llm_routes(InMemoryCache()))

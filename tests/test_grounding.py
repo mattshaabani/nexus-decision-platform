@@ -173,6 +173,7 @@ def test_explain_does_not_change_champion(tmp_path: Path, monkeypatch):
 
 
 def test_support_status_reports_demo_and_keyword_backend(monkeypatch, tmp_path: Path):
+    monkeypatch.setattr("nexus.entrypoints.api._guide_llm", EchoLLM())
     monkeypatch.setattr("nexus.entrypoints.api._llm", EchoLLM())
     monkeypatch.setattr(
         "nexus.entrypoints.api._retriever",
@@ -186,6 +187,7 @@ def test_support_status_reports_demo_and_keyword_backend(monkeypatch, tmp_path: 
         "llm_mode": "demo",
         "llm_provider": "echo",
         "llm_data_egress_enabled": False,
+        "guide_llm_mode": "demo",
         "retrieval_backend": "keyword-overlap",
         "policy_chunk_count": 0,
     }

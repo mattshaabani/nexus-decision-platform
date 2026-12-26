@@ -1,13 +1,7 @@
-const API_BASE = import.meta.env.VITE_API_BASE ?? "http://127.0.0.1:8000";
+import { apiFetch } from "./identity";
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(`${API_BASE}${path}`, {
-    ...init,
-    headers: {
-      "Content-Type": "application/json",
-      ...(init?.headers ?? {}),
-    },
-  });
+  const res = await apiFetch(path,init);
   if (!res.ok) {
     const text = await res.text();
     throw new Error(`${res.status}: ${text}`);
@@ -93,7 +87,6 @@ export type ResearchBenchmarkPrediction = {
   target_description: string;
 };
 
-
 export type ExplainResponse = {
   decision_id: string;
   outcome: string;
@@ -102,7 +95,7 @@ export type ExplainResponse = {
     chunk_id: string;
     title: string;
     source: string;
-    score: number;
+    score?: number;
     excerpt: string;
   }>;
   model: string;
@@ -137,8 +130,21 @@ export type FPAResponse = {
   grounding: string;
 };
 
+export type Plan = {
+  plan_id: "short-v1" | "extended-v1";
+  installments: number;
+  guarantee_required: boolean;
+};
+
+export type GuaranteeEvent = {
+  revision: number;
+  status: "received" | "verified" | "correction";
+  recorded_at: string;
+};
 
 export type DecisionDetail = {
+  guarantee_history?: GuaranteeEvent[];
+  plan?: Plan | null;
   decision_id: string;
   person_id: string;
   model_version: string;
@@ -151,11 +157,80 @@ export type DecisionDetail = {
   ead?: number;
   expected_loss?: number;
   policy_version?: string;
+  policy_config?: {
+    approve_max_pd: number;
+    refer_max_pd: number;
+    default_lgd: number;
+  } | null;
   override?: boolean;
   created_at?: string;
 };
 
+export type ApplicationResult = {
+  plan?: Plan;
+  decision_id: string;
+  outcome: "approve" | "refer" | "decline";
+  guidance: { title: string; text: string; source: string }[];
+};
+
+export type CaseRow = Pick<
+  ScoreResponse,
+  "decision_id" | "person_id" | "outcome" | "probability" | "model_version"
+> & { guarantee_status?: GuaranteeEvent["status"] | null; created_at: string; guarantee_required?: boolean | null };
+
+export type GuideTopic = "improve" | "amount" | "review";
+export type Cursor = [string, string];
+export type CaseFilter = {
+  person_id?: string;
+  decision_id?: string;
+  outcome?: string;
+  guarantee_required?: boolean;
+};
+
+export type Thresholds = { approve_max_pd: number; refer_max_pd: number };
+export type PolicyOutcome = "approve" | "refer" | "decline";
+export type PolicyPreview = {
+  count: number;
+  changed: number;
+  model_count: number;
+  version: string;
+  first_at: string | null;
+  last_at: string | null;
+  current: Thresholds;
+  proposed: Thresholds;
+  transitions: Record<PolicyOutcome, Record<PolicyOutcome, number>>;
+};
+
 export const api = {
+  previewPolicy: (proposed?: Thresholds, signal?: AbortSignal) =>
+    request<PolicyPreview>("/policy/preview", {
+      method: "POST",
+      body: JSON.stringify({ proposed }),
+      signal,
+    }),
+  search: (filter: CaseFilter, before: Cursor | null, signal: AbortSignal) =>
+    request<{ items: CaseRow[]; next: Cursor | null }>("/decisions/search", {
+      method: "POST",
+      signal,
+      body: JSON.stringify({ ...filter, before }),
+    }),
+  guidance: (topic: GuideTopic) =>
+    request<{ text: string; source: string }>("/applications/guidance", {
+      method: "POST",
+      body: JSON.stringify({ topic }),
+      signal: AbortSignal.timeout(8000),
+    }),
+  recent: (signal?: AbortSignal) => request<CaseRow[]>("/decisions", {signal}),
+  apply: (
+    key: string,
+    body: { income: number; age: number; utilisation: number; ead: number; plan_id?: Plan['plan_id'] },
+  ) =>
+    request<ApplicationResult>("/applications", {
+      method: "POST",
+      headers: { "Idempotency-Key": key },
+      signal: AbortSignal.timeout(15000),
+      body: JSON.stringify(body),
+    }),
   health: () => request<{ status: string; version: string }>("/health"),
   champion: () => request<Champion>("/champion"),
   researchCreditBenchmark: () =>
@@ -174,7 +249,7 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ decision_id, question }),
     }),
-  score: (body: {
+  score: (key: string, body: {
     person_id: string;
     income: number;
     age: number;
@@ -182,18 +257,25 @@ export const api = {
     ead?: number;
   }) =>
     request<ScoreResponse>("/score", {
+      headers: { "Idempotency-Key": key },
+      signal: AbortSignal.timeout(15000),
       method: "POST",
       body: JSON.stringify(body),
     }),
+  reviewGuarantee: (id: string, status: GuaranteeEvent["status"], revision: number) =>
+    request<GuaranteeEvent[]>(`/decisions/${encodeURIComponent(id)}/guarantee`, {
+      method: "POST",
+      body: JSON.stringify({ status, revision }),
+    }),
   decision: (id: string) =>
     request<DecisionDetail>(`/decisions/${encodeURIComponent(id)}`),
-  replay: (id: string) =>
+  replay: (id: string, mode: "historical" | "counterfactual") =>
     request<Record<string, unknown>>(
       `/decisions/${encodeURIComponent(id)}/replay`,
       {
         method: "POST",
-        body: JSON.stringify({ mode: "counterfactual" }),
-      }
+        body: JSON.stringify({ mode }),
+      },
     ),
 
   fpaInvestigate: (body: {

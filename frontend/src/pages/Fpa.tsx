@@ -5,8 +5,8 @@ import type { FPAResponse } from "../api";
 export default function FpaPage() {
   const [form, setForm] = useState({
     metric_name: "default_rate",
-    actual: 0.042,
-    plan: 0.035,
+    actual: "0.042",
+    plan: "0.035",
     period: "2026-Q3",
   });
   const [result, setResult] = useState<FPAResponse | null>(null);
@@ -15,11 +15,17 @@ export default function FpaPage() {
 
   async function submit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (busy) return;
     setBusy(true);
     setError(null);
     setResult(null);
     try {
-      setResult(await api.fpaInvestigate(form));
+      setResult(await api.fpaInvestigate({
+        metric_name: form.metric_name.trim(),
+        period: form.period.trim(),
+        actual: Number(form.actual),
+        plan: Number(form.plan),
+      }));
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : String(reason));
     } finally {
@@ -42,11 +48,13 @@ export default function FpaPage() {
       <div className="sandbox-layout">
         <section className="workspace-panel">
           <h2>ورودی تحلیل</h2>
-          <form className="form-grid" onSubmit={submit}>
+          <form className="form-grid" onSubmit={submit} onChange={() => { setResult(null); setError(null); }}>
             <label>
               نام شاخص
               <input
+                disabled={busy}
                 required
+                pattern=".*\S.*"
                 value={form.metric_name}
                 onChange={(event) => setForm({ ...form, metric_name: event.target.value })}
               />
@@ -54,27 +62,31 @@ export default function FpaPage() {
             <label>
               مقدار واقعی
               <input
+                disabled={busy}
                 type="number"
                 required
                 step="0.001"
                 value={form.actual}
-                onChange={(event) => setForm({ ...form, actual: Number(event.target.value) })}
+                onChange={(event) => setForm({ ...form, actual: event.target.value })}
               />
             </label>
             <label>
               مقدار برنامه
               <input
+                disabled={busy}
                 type="number"
                 required
                 step="0.001"
                 value={form.plan}
-                onChange={(event) => setForm({ ...form, plan: Number(event.target.value) })}
+                onChange={(event) => setForm({ ...form, plan: event.target.value })}
               />
             </label>
             <label>
               دوره
               <input
+                disabled={busy}
                 required
+                pattern=".*\S.*"
                 value={form.period}
                 onChange={(event) => setForm({ ...form, period: event.target.value })}
               />

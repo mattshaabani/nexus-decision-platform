@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import time
 
 from nexus.domain.llm_gateway import (
@@ -80,7 +81,17 @@ def build_default_llm(cache: SemanticCachePort | None = None) -> LLMPort:
     """Use an external LLM only when credentials and explicit egress opt-in exist."""
     from nexus.adapters.llm_openai import OpenAICompatibleLLM
 
-    real = OpenAICompatibleLLM(cache)
+    real = OpenAICompatibleLLM(cache, model_cheap=os.getenv("NEXUS_LLM_MODEL") or "gpt-4o-mini")
     if real.available:
         return real
     return EchoLLM(cache)
+
+
+def build_llm_routes(cache: SemanticCachePort) -> tuple[LLMPort, LLMPort]:
+    """Return manager and applicant clients, keeping their response caches separate."""
+    scope = os.getenv("NEXUS_LLM_SCOPE", "all").strip().lower()
+    if scope not in {"guide-only", "all"}:
+        raise RuntimeError("NEXUS_LLM_SCOPE must be guide-only or all")
+    guide = build_default_llm(InMemoryCache())
+    manager = EchoLLM(cache) if scope == "guide-only" else build_default_llm(cache)
+    return manager, guide

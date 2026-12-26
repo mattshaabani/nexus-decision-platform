@@ -1,5 +1,9 @@
+import GuaranteeReview from "../GuaranteeReview";
+import { PlanTerms } from "../PlanTerms";
+import { decisionTime } from "../decisionTime";
+import {useAccess} from "../access";
 import { useEffect, useState, type FormEvent } from "react";
-import { Link, useParams } from "react-router-dom";
+import { Link, useLocation, useParams } from "react-router-dom";
 import { api } from "../api";
 import type {
   DecisionDetail as DecisionDetailType,
@@ -32,22 +36,54 @@ type LoadedSupportStatus = {
 };
 
 const suggestedQuestions = [
+  "آیا این طرح به ضمانت نیاز دارد؟",
   "کدام دلیل‌ها در این تصمیم بیشترین نقش را داشتند؟",
   "چه شواهد سیاستی به این تصمیم مربوط است؟",
   "محدودیت‌های این توضیح چیست؟",
 ];
 
-function displayTime(value?: string): string {
-  if (!value) return "زمان ثبت نشده";
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return value;
-  return new Intl.DateTimeFormat("fa-IR-u-ca-gregory", {
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-  }).format(date);
+const factors = new Map([
+  ["RC:LOW_INCOME", "درآمد ماهانه"],
+  ["RC:HIGH_UTILISATION", "نسبت اعتبار مصرف‌شده"],
+  ["RC:AGE_BAND", "بازه سنی"],
+]);
+
+function DecisionBasis({data}: {data: DecisionDetailType}) {
+  const policy = data.policy_config;
+  const pd = data.probability;
+  const result = !policy ? null : pd < policy.approve_max_pd ? "approve"
+    : pd < policy.refer_max_pd ? "refer" : "decline";
+  // Increase precision only when rounding would conceal a policy boundary.
+  let digits = 2;
+  const values = policy ? [pd, policy.approve_max_pd, policy.refer_max_pd] : [pd];
+  const percent = (value: number) => formatNumber(value * 100, digits);
+  while (digits < 15 && new Set(values.map(percent)).size < new Set(values).size) digits++;
+  const labels = [...new Set(data.reason_codes.map(code => factors.get(code) ?? code))];
+
+  return (
+    <section className="workspace-panel decision-basis">
+      <h2>مبنای تصمیم</h2>
+      <p>عوامل نامساعد ثبت‌شده در مدل</p>
+      {labels.length ? (
+        <ul>{labels.map(label => <li key={label}><bdi>{label}</bdi></li>)}</ul>
+      ) : <p>عامل نامساعدی ثبت نشده است.</p>}
+      {policy && result ? (
+        <p className="threshold-result">
+          نتیجه بر اساس آستانه‌های زمان درخواست: <strong>{outcomeLabel(result)}</strong>
+          <br />
+          احتمال نکول {percent(pd)}٪
+          {result === "approve" ? ` کمتر از حد تأیید ${percent(policy.approve_max_pd)}٪ است.`
+            : result === "refer" ? ` در بازه ارجاع از ${percent(policy.approve_max_pd)}٪ تا کمتر از ${percent(policy.refer_max_pd)}٪ است.`
+            : ` برابر یا بیشتر از حد رد ${percent(policy.refer_max_pd)}٪ است.`}
+        </p>
+      ) : <p>آستانه‌های زمان درخواست قابل تأیید نیستند.</p>}
+      {data.override ? (
+        <p className="basis-notice">تغییر دستی ثبت شده است. نتیجه نهایی: {outcomeLabel(data.outcome)}</p>
+      ) : result && result !== data.outcome ? (
+        <p className="basis-notice" role="alert">نتیجه ثبت‌شده با آستانه‌ها همخوانی ندارد. سوابق تصمیم را بررسی کنید.</p>
+      ) : null}
+    </section>
+  );
 }
 
 function providerLabel(status: SupportStatus): string {
@@ -65,6 +101,8 @@ function retrievalLabel(backend: string): string {
 }
 
 function groundingLabel(value: string): string {
+  if (value === "recorded-plan") return "شرایط طرح در زمان درخواست";
+  if (value === "plan-unavailable") return "طرح ثبت نشده است";
   if (value === "policy-citation-ids-validated") return "ارجاع سیاستی بررسی شد";
   if (value === "policy-context-not-cited") return "منبع بازیابی شد، اما در پاسخ ارجاع نشد";
   if (value === "decision-context-only") return "فقط بر پایه اطلاعات تصمیم";
@@ -72,6 +110,7 @@ function groundingLabel(value: string): string {
 }
 
 function citationLabel(value: string): string {
+  if (value === "recorded-plan") return "مستقیم از پرونده";
   if (value === "matches-retrieved-chunks") return "شناسه‌ها با منابع بازیابی‌شده تطبیق داشت";
   if (value === "no-citations") return "پاسخ به منابع بازیابی‌شده ارجاع نداد";
   if (value === "no-policy-context") return "منبع سیاستی بازیابی نشد";
@@ -92,7 +131,11 @@ function explainErrorMessage(reason: unknown): string {
 }
 
 export default function DecisionDetailPage() {
+  const {can,session}=useAccess();
+  const canExplain = can("support:explain") && can("support:status");
+  const canReplay = can("decision:replay");
   const { id = "" } = useParams();
+  const queueKey = useLocation().state?.queueKey;
   const [loaded, setLoaded] = useState<LoadedDecision>({
     id: "",
     data: null,
@@ -115,7 +158,7 @@ export default function DecisionDetailPage() {
   });
   const [question, setQuestion] = useState("");
   const [layer, setLayer] = useState<EvidenceLayer>("model");
-  const sample = demoDecisionDetails[id] ?? null;
+  const sample = session.development && Object.hasOwn(demoDecisionDetails, id) ? demoDecisionDetails[id] : null;
   const isDemo = sample !== null;
   const data = sample ?? (loaded.id === id ? loaded.data : null);
   const loading = !isDemo && (loaded.id !== id || loaded.loading);
@@ -124,7 +167,7 @@ export default function DecisionDetailPage() {
   const currentSupport = supportRuntime.id === id ? supportRuntime : null;
 
   useEffect(() => {
-    if (demoDecisionDetails[id]) return;
+    if (isDemo) return;
     let active = true;
     api
       .decision(id)
@@ -144,10 +187,10 @@ export default function DecisionDetailPage() {
     return () => {
       active = false;
     };
-  }, [id]);
+  }, [id,isDemo]);
 
   useEffect(() => {
-    if (demoDecisionDetails[id]) return;
+    if (isDemo || !canExplain) return;
     let active = true;
     api
       .supportStatus()
@@ -167,9 +210,9 @@ export default function DecisionDetailPage() {
     return () => {
       active = false;
     };
-  }, [id]);
+  }, [id,isDemo,canExplain]);
 
-  async function replayDecision() {
+  async function replayDecision(mode: "historical" | "counterfactual") {
     setActions({
       id,
       replay: null,
@@ -179,7 +222,7 @@ export default function DecisionDetailPage() {
       running: "replay",
     });
     try {
-      const replay = await api.replay(id);
+      const replay = await api.replay(id,mode);
       setActions({
         id,
         replay,
@@ -247,20 +290,20 @@ export default function DecisionDetailPage() {
       <section className="workspace-panel">
         <h1>رکورد تصمیم در دسترس نیست</h1>
         <p className="inline-error" role="alert">{error}</p>
-        <Link className="button button-secondary" to="/applications">بازگشت به صف</Link>
+        <Link className="button button-secondary" to="/applications" state={{ queueKey }}>بازگشت به صف</Link>
       </section>
     );
   }
   if (!data) return <p className="empty-state">رکورد تصمیمی برای این شناسه پیدا نشد.</p>;
 
   const featureRows = Object.entries(data.features ?? {});
-  const currentTime = displayTime(data.created_at);
+  const currentTime = decisionTime(data.created_at);
 
   return (
     <div className="page-stack">
       <section className="page-heading decision-heading">
         <div>
-          <Link className="back-link" to="/applications">بازگشت به صف درخواست‌ها</Link>
+          <Link className="back-link" to="/applications" state={{ queueKey }}>بازگشت به صف درخواست‌ها</Link>
           <h1>جزئیات تصمیم</h1>
           <p dir="ltr" className="record-id-heading">{data.decision_id}</p>
         </div>
@@ -272,52 +315,19 @@ export default function DecisionDetailPage() {
           این رکورد برای نمایش رابط کاربری ساخته شده است؛ مشخصات و زمان‌ها ساختگی‌اند.
         </div>
       )}
-      {!isDemo && (
-        <div className="demo-banner" role="note">
-          این رکورد از API محلی خوانده شده است. زمان ثبت موجود است؛ زمان مستقل هر مرحله در پاسخ API ارائه نشده.
-        </div>
-      )}
-
       <section className="decision-facts">
         <div><span>احتمال نکول</span><strong>{formatNumber(data.probability * 100, 2)}٪</strong></div>
         <div><span>امتیاز</span><strong>{formatNumber(data.score, 1)}</strong></div>
         <div><span>مدل</span><strong dir="ltr">{data.model_version}</strong></div>
         <div><span>سیاست</span><strong dir="ltr">{data.policy_version ?? "—"}</strong></div>
         <div><span>زیان مورد انتظار</span><strong>{data.expected_loss == null ? "—" : `${formatNumber(data.expected_loss, 0)} واحد نمونه`}</strong></div>
-        <div><span>زمان ثبت</span><strong>{currentTime}</strong></div>
+        <div><span>زمان ثبت به وقت تهران</span><strong>{currentTime}</strong></div>
       </section>
 
-      <section className="workspace-panel">
-        <div className="section-heading">
-          <div>
-            <h2>مسیر تصمیم</h2>
-            <p>{isDemo ? "نمونه مرحله‌ها و زمان‌های نمایشی" : "خلاصه مراحل از رکورد تصمیم موجود"}</p>
-          </div>
-          <span className="status-pill neutral">{isDemo ? "داده ساختگی" : "رکورد API"}</span>
-        </div>
-        <ol className="decision-route">
-          <li className="route-complete">
-            <span className="route-node" aria-hidden="true" />
-            <div><strong>ورودی ویژگی‌ها</strong><small>{featureRows.length} ویژگی ثبت‌شده</small></div>
-            <time>{isDemo ? "۱۰:۳۸:۰۰" : "زمان جداگانه ثبت نشده"}</time>
-          </li>
-          <li className="route-complete">
-            <span className="route-node" aria-hidden="true" />
-            <div><strong>امتیازدهی مدل</strong><small dir="ltr">{data.model_version}</small></div>
-            <time>{isDemo ? "۱۰:۳۸:۰۱" : "زمان جداگانه ثبت نشده"}</time>
-          </li>
-          <li className="route-complete">
-            <span className="route-node" aria-hidden="true" />
-            <div><strong>اعمال سیاست</strong><small dir="ltr">{data.policy_version ?? "نسخه ثبت نشده"}</small></div>
-            <time>{isDemo ? "۱۰:۳۸:۰۲" : "زمان جداگانه ثبت نشده"}</time>
-          </li>
-          <li className="route-outcome">
-            <span className="route-node" aria-hidden="true" />
-            <div><strong>نتیجه ثبت‌شده</strong><small>{outcomeLabel(data.outcome)}</small></div>
-            <time>{isDemo ? "۱۰:۳۸:۰۲" : currentTime}</time>
-          </li>
-        </ol>
-      </section>
+      <DecisionBasis data={data} />
+      {data.plan?.guarantee_required && data.outcome === "approve" && data.guarantee_history &&
+        <GuaranteeReview key={id} id={id} initial={data.guarantee_history} />}
+      {data.plan && <PlanTerms plan={data.plan} outcome={data.outcome} />}
 
       <section className="workspace-panel evidence-panel">
         <div className="section-heading">
@@ -355,6 +365,14 @@ export default function DecisionDetailPage() {
           {layer === "policy" && (
             <dl className="result-list">
               <div><dt>نسخه سیاست</dt><dd dir="ltr">{data.policy_version ?? "ثبت نشده"}</dd></div>
+              <div><dt>احتمال نکول در زمان درخواست</dt><dd>{formatNumber(data.probability * 100, 4)}٪</dd></div>
+              {data.policy_config ? (
+                <>
+                  <div><dt>تأیید</dt><dd>کمتر از {formatNumber(data.policy_config.approve_max_pd * 100, 6)}٪</dd></div>
+                  <div><dt>ارجاع برای بررسی</dt><dd>از {formatNumber(data.policy_config.approve_max_pd * 100, 6)}٪ تا کمتر از {formatNumber(data.policy_config.refer_max_pd * 100, 6)}٪</dd></div>
+                  <div><dt>رد</dt><dd>{formatNumber(data.policy_config.refer_max_pd * 100, 6)}٪ و بیشتر</dd></div>
+                </>
+              ) : <div><dt>آستانه‌های زمان درخواست</dt><dd>قابل تأیید نیست</dd></div>}
               <div><dt>نتیجه نهایی</dt><dd>{outcomeLabel(data.outcome)}</dd></div>
               <div><dt>LGD</dt><dd>{data.lgd == null ? "—" : formatNumber(data.lgd, 3)}</dd></div>
               <div><dt>زیان مورد انتظار</dt><dd>{data.expected_loss == null ? "—" : `${formatNumber(data.expected_loss, 0)} واحد نمونه`}</dd></div>
@@ -375,24 +393,22 @@ export default function DecisionDetailPage() {
         </div>
       </section>
 
-      <section className="workspace-panel audit-panel agent-panel" aria-labelledby="agent-title">
+      {(canExplain||canReplay) && <section className="workspace-panel audit-panel agent-panel" aria-labelledby="agent-title">
         <div className="agent-panel-heading">
           <div>
-            <h2 id="agent-title">دستیار توضیح تصمیم</h2>
+            <h2 id="agent-title">{canExplain?"دستیار توضیح تصمیم":"بازپخش تصمیم"}</h2>
             <p>پاسخ فقط برای بررسی است و نتیجه ثبت‌شده را تغییر نمی‌دهد.</p>
           </div>
-          {!isDemo && (
-            <button
-              className="button button-secondary"
-              type="button"
-              disabled={actionState?.busy}
-              onClick={replayDecision}
-            >
-              {actionState?.running === "replay" ? "در حال بازپخش…" : "بازپخش تصمیم"}
-            </button>
+          {!isDemo && canReplay && (
+            <div className="form-actions">
+              <button className="button button-secondary" type="button" disabled={actionState?.busy}
+                onClick={()=>replayDecision("historical")}>بازسازی تصمیم اصلی</button>
+              <button className="button button-secondary" type="button" disabled={actionState?.busy}
+                onClick={()=>replayDecision("counterfactual")}>مقایسه با شرایط فعلی</button>
+            </div>
           )}
         </div>
-        {isDemo ? (
+        {!canExplain ? null : isDemo ? (
           <div className="agent-demo-state">
             <p>پرسش از دستیار برای رکوردهای نمایشی غیرفعال است تا پاسخ ساختگی به‌عنوان تحلیل واقعی نمایش داده نشود.</p>
             <Link className="text-link" to="/decisioning">ایجاد یک تصمیم از API محلی</Link>
@@ -481,7 +497,7 @@ export default function DecisionDetailPage() {
         {actionState?.replay && (
           <div className="replay-result" aria-live="polite">
             <strong>نتیجه بازپخش</strong>
-            <span>بازپخش خلاف‌واقع با مدل و سیاست فعلی؛ نه بازسازی تاریخی.</span>
+            <span>{actionState.replay.mode === "historical" ? "مدل و سیاست زمان درخواست" : "مدل و سیاست فعلی"}</span>
             <span>نتیجه تغییر کرد: {String(actionState.replay.outcome_changed) === "true" ? "بله" : "خیر"}</span>
             <span>امتیاز بازپخش: {typeof actionState.replay.replay_score === "number" ? formatNumber(actionState.replay.replay_score, 2) : "—"}</span>
           </div>
@@ -495,7 +511,7 @@ export default function DecisionDetailPage() {
                   ? "پاسخ نمایشی"
                   : actionState.explanation.provider_mode === "external-configured"
                     ? "ارائه‌دهنده خارجی پیکربندی‌شده"
-                    : actionState.explanation.provider_mode}
+                    : actionState.explanation.provider_mode === "local" ? "پاسخ محلی" : actionState.explanation.provider_mode}
               </span>
             </div>
             <p className="agent-answer-text" dir="auto">{actionState.explanation.explanation}</p>
@@ -527,8 +543,10 @@ export default function DecisionDetailPage() {
             {actionState.explanation.citations.length > 0 ? (
               <section className="agent-sources" aria-labelledby="agent-sources-title">
                 <div>
-                  <h4 id="agent-sources-title">قطعه‌های سیاست بازیابی‌شده</h4>
-                  <p>این متن‌ها به مدل ارائه شدند؛ وضعیت ارجاع پاسخ در بخش بالا جداگانه آمده است.</p>
+                  <h4 id="agent-sources-title">منابع پاسخ</h4>
+                  {actionState.explanation.grounding === "recorded-plan" ?
+                    <p>شرایط طرح از همین پرونده خوانده شد.</p> :
+                  <p>این متن‌ها به مدل ارائه شدند؛ وضعیت ارجاع پاسخ در بخش بالا جداگانه آمده است.</p>}
                 </div>
                 {actionState.explanation.citations.map((citation) => (
                   <details className="agent-source" key={citation.chunk_id}>
@@ -546,7 +564,7 @@ export default function DecisionDetailPage() {
             )}
           </article>
         )}
-      </section>
+      </section>}
     </div>
   );
 }

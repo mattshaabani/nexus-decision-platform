@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+﻿#!/usr/bin/env python3
 """One-command investor demo: train → gate → score → monitor → explain."""
 
 from __future__ import annotations
@@ -29,28 +29,28 @@ def main() -> int:
 
     # Load scorecard and score one application via application layer
     print("\n[B] Score a single application (product path)")
-    import pickle
-
+    from nexus.adapters.champion_store import ChampionStore
     from nexus.adapters.config_loader import load_policy_config
+    from nexus.adapters.scorecard_loader import ScorecardLoader
     from nexus.adapters.sqlite_decision_store import SqliteDecisionStore
     from nexus.application.scoring import score_application
-    from nexus.domain.models import DecisionOutcome
     from nexus.domain.policy import PolicyConfig
 
-    pkl = ROOT / "artifacts" / "scorecard_scorecard-v0.1.0.pkl"
-    if not pkl.exists():
-        print(f"    FAIL: missing {pkl}")
-        return 1
-    with open(pkl, "rb") as f:
-        sc = pickle.load(f)
+    snapshot = ScorecardLoader(
+        ChampionStore(ROOT / "artifacts" / "champion.json"),
+        ROOT / "artifacts" / "scorecard_scorecard-v0.1.0.pkl",
+        "scorecard-v0.1.0",
+        allow_baseline=False,
+    ).load_current()
 
     store = SqliteDecisionStore(ROOT / "artifacts" / "decisions.db")
     policy_config = load_policy_config()
     decision = score_application(
-        sc,
+        snapshot.scorecard,
         {"income": 62000, "age": 38, "utilisation": 0.28},
         person_id="demo-investor-1",
-        model_version="scorecard-v0.1.0",
+        model_version=snapshot.model_version,
+        model_artifact_sha256=snapshot.artifact_sha256,
         policy=PolicyConfig(
             approve_max_pd=float(policy_config["approve_max_pd"]),
             refer_max_pd=float(policy_config["refer_max_pd"]),
@@ -105,7 +105,7 @@ def main() -> int:
     print("\n[E] Demo complete")
     print("    Artifacts: artifacts/model_card_*.md, decisions.db, champion.json")
     print("    API (optional): uvicorn nexus.entrypoints.api:app --port 8000")
-    return 0 if decision.outcome in {DecisionOutcome.APPROVE, DecisionOutcome.DECLINE} else 1
+    return 0
 
 
 if __name__ == "__main__":

@@ -58,3 +58,15 @@ def test_constrained_logistic_fits_at_boundary_instead_of_clipping():
     assert coefficients[0] > 0
     assert coefficients[1] == 0
     assert abs(probabilities.mean() - y.mean()) < 1e-3
+
+def test_single_and_batch_paths_agree():
+    df = _synthetic_data()
+    model = fit_scorecard(df, target="default", features=["income", "age"], min_bin_size=30)
+    samples = df.iloc[:20]
+    scores = model.score(samples)
+    probabilities = model.predict_proba(samples)
+    for i, row in samples.iterrows():
+        result = model.score_one(row)
+        assert np.isclose(result.score, scores[i])
+        assert np.isclose(result.probability, probabilities[i])
+        assert result.reason_codes == model.reason_codes(row)

@@ -2,11 +2,11 @@
 
 ## Status
 
-Proposed. This design is not implemented and is not approval to process real applicant data.
+Partially implemented. The API validates OIDC access tokens and scopes. The browser supports authorization code with PKCE and permission-aware routing. See the [integration guide](../provider-integration.md#browser-sign-in). Partner-specific identity integration and pilot approval remain open.
 
 ## Context
 
-The current FastAPI service has no authentication or tenant authorization. Decision records and the champion are stored without a tenant key. Routes that read or operate on a decision therefore cannot currently prove that the caller owns that record. Authentication added only to scoring or support routes would leave other sensitive routes exposed.
+The original service stored decision records and the champion without a tenant key. This design addresses ownership checks for reads and actions on a decision. Authentication added only to scoring or support routes would leave other sensitive routes exposed.
 
 The pilot may have both human risk/operations users and provider machine integrations. They need different identity lifecycles and permissions. A shared static API key would not identify a human, support per-tenant authorization, or provide an adequate audit actor.
 

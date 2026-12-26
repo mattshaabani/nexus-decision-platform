@@ -32,7 +32,7 @@ class OpenAICompatibleLLM:
         self.model_cheap = model_cheap
         self.model_strong = model_strong
         self.api_key = os.environ.get("NEXUS_LLM_API_KEY", "")
-        self.base_url = base_url or os.environ.get("NEXUS_LLM_BASE_URL")
+        self.base_url = base_url or os.environ.get("NEXUS_LLM_BASE_URL") or None
         self._client: Any = None
         allow_egress = os.environ.get(
             "NEXUS_ALLOW_LLM_DATA_EGRESS", ""
@@ -59,7 +59,7 @@ class OpenAICompatibleLLM:
         if self._client is None:
             from openai import OpenAI
 
-            kwargs: dict[str, Any] = {"api_key": self.api_key}
+            kwargs: dict[str, Any] = {"api_key": self.api_key, "timeout": 6.0, "max_retries": 0}
             if self.base_url:
                 kwargs["base_url"] = self.base_url
             self._client = OpenAI(**kwargs)

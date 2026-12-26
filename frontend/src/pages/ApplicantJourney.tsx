@@ -1,374 +1,418 @@
-import { useState } from "react";
-import { Link } from "react-router-dom";
-import { api } from "../api";
-import type { ScoreResponse } from "../api";
-import { formatNumber, outcomeLabel, outcomeTone } from "../demoData";
+import { PlanTerms } from "../PlanTerms";
+import type { Plan } from "../api";
+import { searchGuide } from "../guideSearch";
+import { useDecisionSubmission } from "../useDecisionSubmission";
+import {endSession} from "../identity";
+import {useAccess} from "../access";
+import { useEffect, useRef, useState } from "react";
+import { api, type ApplicationResult, type GuideTopic } from "../api";
 
-const steps = ["درخواست", "رضایت نمایشی", "تأیید نمایشی", "نتیجه"];
-const demoOtp = "123456";
-
-function normalizeDigits(value: string): string {
-  const persian = "۰۱۲۳۴۵۶۷۸۹";
-  const arabic = "٠١٢٣٤٥٦٧٨٩";
-  return value.replace(/[۰-۹٠-٩]/g, (digit) => {
-    const persianIndex = persian.indexOf(digit);
-    return String(persianIndex >= 0 ? persianIndex : arabic.indexOf(digit));
-  });
-}
-
-type ApplicantForm = {
-  name: string;
-  phone: string;
-  income: number;
-  age: number;
-  utilisation: number;
-  requestedAmount: number;
+const stages = ["مبلغ و مشخصات", "مرور و رضایت", "تأیید درخواست", "نتیجه"];
+const outcomes = {
+  approve: "درخواست شما تأیید شد",
+  refer: "درخواست به بررسی بیشتر نیاز دارد",
+  decline: "این بار اعتبار تأیید نشد",
 };
+const initial = { ead: "10000", income: "55000", age: "35", used: "35" };
+const fields = [
+  ["ead", "مبلغ خرید", 1, 50000000, "واحد آزمایشی"],
+  ["income", "درآمد ماهانه", 1, 10000000, "واحد آزمایشی"],
+  ["age", "سن", 18, 100, "سال"],
+  ["used", "درصد اعتبار مصرف‌شده", 0, 100, "درصد"],
+] as const;
+const digits = (s: string) =>
+  s.replace(/[۰-۹٠-٩]/g, (d) => String(d.charCodeAt(0) & 15));
+const fa = (s: string) => Number(s).toLocaleString("fa-IR");
 
-function reasonText(code: string): string {
-  if (code === "RC:LOW_INCOME") return "درآمد ثبت‌شده در ورودی نمونه بر امتیاز این تصمیم اثر گذاشته است.";
-  if (code === "RC:HIGH_UTILISATION") return "میزان استفاده از اعتبار ثبت‌شده در ورودی نمونه بر امتیاز این تصمیم اثر گذاشته است.";
-  if (code === "RC:AGE_BAND") return "بازه سنی در مدل نمونه یکی از عوامل ارزیابی بوده است.";
-  return "یکی از ویژگی‌های ورودی نمونه بر نتیجه ارزیابی اثر گذاشته است.";
+type FieldKey = keyof typeof initial;
+
+function parseEntry(key: FieldKey, raw: string) {
+  const value = digits(raw.trim());
+  if (/^[0-9]+$/.test(value)) return value;
+  if ((key === "ead" || key === "income") &&
+      /^[0-9]{1,3}([٬,])[0-9]{3}(?:\1[0-9]{3})*$/.test(value)) {
+    return value.replace(/[٬,]/g, "");
+  }
+  return null;
 }
 
-function suggestions(result: ScoreResponse): string[] {
-  const tips = new Set<string>();
-  if (result.reason_codes.includes("RC:LOW_INCOME")) {
-    tips.add("اگر مبلغ درآمد واردشده نادرست است، آن را از مسیر ارائه‌دهنده اصلاح کنید.");
-    tips.add("می‌توانید درباره درخواست مبلغ کمتر از ارائه‌دهنده راهنمایی بگیرید.");
+function FollowUp({items}: {items: ApplicationResult["guidance"]}) {
+  const [query, setQuery] = useState("");
+  const {topics, passages} = searchGuide(query, items);
+  const [active, setActive] = useState<GuideTopic | null>(null);
+  const [answers, setAnswers] = useState<Partial<Record<GuideTopic, string | null>>>({});
+  async function load(topic: GuideTopic) {
+    setAnswers(previous => ({...previous, [topic]: null}));
+    try {
+      const {text} = await api.guidance(topic);
+      setAnswers(previous => ({...previous, [topic]: text}));
+    } catch {
+      setAnswers(previous => ({...previous, [topic]: ""}));
+    }
   }
-  if (result.reason_codes.includes("RC:HIGH_UTILISATION")) {
-    tips.add("اگر مانده اعتبارهای جاری تغییر کرده، درباره به‌روزرسانی اطلاعات از ارائه‌دهنده بپرسید.");
-    tips.add("کاهش تعهدات اعتباری ممکن است در ارزیابی‌های بعدی اثر داشته باشد؛ نتیجه را تضمین نمی‌کند.");
+  return (
+    <section className="follow-up">
+      <h2>از راهنما بپرسید</h2>
+      <label className="guide-search">
+        جست‌وجو در راهنما
+        <input type="search" value={query} autoComplete="off" spellCheck={false}
+          placeholder="مثلاً چطور اعتراض کنم؟"
+          aria-describedby="guide-privacy"
+          onChange={event => {
+            setQuery(event.target.value);
+            setActive(null);
+          }} />
+      </label>
+      <small id="guide-privacy">جست‌وجو در همین صفحه انجام می‌شود. اطلاعات شخصی وارد نکنید.</small>
+      <div role="status">
+        {query.trim() && (topics.length || passages.length
+          ? `${fa(String(topics.length + passages.length))} نتیجه مرتبط`
+          : "موردی پیدا نشد. «امتیاز»، «مبلغ» یا «اعتراض» را جست‌وجو کنید.")}
+      </div>
+      {passages.map(item => (
+        <details key={item.source}>
+          <summary>{item.title}</summary>
+          <div>{item.text}</div>
+        </details>
+      ))}
+      {topics.map(({topic, label}) => (
+        <div key={topic}>
+          <button
+            type="button"
+            aria-expanded={active === topic}
+            onClick={() => {
+              setActive(active === topic ? null : topic);
+              if (answers[topic] === undefined) void load(topic);
+            }}
+          >
+            {label}
+          </button>
+          {active === topic && (
+            <>
+              <p role="status">{answers[topic] === "" ? "پاسخ دریافت نشد." : answers[topic] ?? "در حال جست‌وجو…"}</p>
+              {answers[topic] === "" && (
+                <button type="button" onClick={() => void load(topic)}>تلاش دوباره</button>
+              )}
+            </>
+          )}
+        </div>
+      ))}
+    </section>
+  );
+}
+
+// The versioned guide sections correspond to the API's reviewed reason mappings.
+// Unknown sections stay readable without attributing them to an input.
+const reviewFields = new Map<string, keyof typeof initial>([
+  ["guide-fa-v1-1", "income"],
+  ["guide-fa-v1-2", "used"],
+  ["guide-fa-v1-3", "age"],
+]);
+
+function ReviewPlan({items, form}: {
+  items: ApplicationResult["guidance"];
+  form: typeof initial;
+}) {
+  const [checked, setChecked] = useState<string[]>([]);
+  const total = items.filter(item => reviewFields.has(item.source)).length;
+  return (
+    <section className="journey-help">
+      <h2>چه کاری می‌توانم انجام دهم؟</h2>
+      {total > 0 && (
+        <div className="review-progress">
+          <span role="status">
+            {fa(String(checked.length))} از {fa(String(total))} مورد را بررسی کردید
+          </span>
+          <progress aria-label="پیشرفت بازبینی" max={total} value={checked.length} />
+          <small>علامت‌ها فقط در این صفحه می‌مانند و نتیجه را تغییر نمی‌دهند.</small>
+        </div>
+      )}
+      {items.map((item, i) => {
+        const key = reviewFields.get(item.source);
+        const done = checked.includes(item.source);
+        return (
+          <details key={item.source} open={i === 0}>
+            <summary>{item.title}{done && " · بررسی شد"}</summary>
+            {key && (
+              <strong className="review-value">
+                مقدار ثبت‌شده: {fa(form[key])} {key === "used" ? "درصد" : key === "age" ? "سال" : "واحد آزمایشی"}
+              </strong>
+            )}
+            <p>{item.text}</p>
+            {key && (
+              <label className="journey-consent">
+                <input type="checkbox" checked={done}
+                  onChange={() => setChecked(previous => done
+                    ? previous.filter(id => id !== item.source)
+                    : [...previous, item.source])} />
+                {item.title} را انجام دادم
+              </label>
+            )}
+            <small>راهنمای آزمایشی · {item.title}</small>
+          </details>
+        );
+      })}
+      {!items.length && <p>برای بازبینی اطلاعات، شناسه پیگیری را به پشتیبانی ارائه دهید.</p>}
+    </section>
+  );
+}
+
+function Receipt({id}: {id: string}) {
+  const [message, setMessage] = useState("");
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(id);
+      setMessage("شناسه کپی شد.");
+    } catch {
+      setMessage("شناسه را انتخاب و کپی کنید.");
+    }
   }
-  if (result.reason_codes.includes("RC:AGE_BAND")) {
-    tips.add("برای بررسی گزینه‌های در دسترس با ارائه‌دهنده BNPL خود تماس بگیرید.");
-  }
-  if (tips.size === 0) {
-    tips.add("اطلاعات واردشده را بررسی کنید و برای پرسش درباره شرایط از ارائه‌دهنده BNPL کمک بگیرید.");
-  }
-  return [...tips];
+  return (
+    <section className="receipt">
+      <strong>شناسه پیگیری</strong>
+      <button type="button" onClick={copy}>کپی شناسه</button>
+      <bdi dir="ltr">{id}</bdi>
+      <small role="status">{message}</small>
+    </section>
+  );
 }
 
 export default function ApplicantJourney() {
+  const {session}=useAccess();
   const [step, setStep] = useState(0);
-  const [applicant, setApplicant] = useState<ApplicantForm>({
-    name: "کاربر آزمایشی",
-    phone: "09120000000",
-    income: 55000,
-    age: 35,
-    utilisation: 0.35,
-    requestedAmount: 10000,
-  });
-  const [consent, setConsent] = useState(false);
-  const [otp, setOtp] = useState("");
-  const [result, setResult] = useState<ScoreResponse | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [plan, setPlan] = useState<Plan["plan_id"] | "">("");
+  const [form, setForm] = useState(initial);
+  const [invalid, setInvalid] = useState<FieldKey | null>(null);
+  const [code, setCode] = useState("");
   const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [result, setResult] = useState<ApplicationResult | null>(null);
+  const apply = useDecisionSubmission(api.apply);
+  const heading = useRef<HTMLHeadingElement>(null);
+  useEffect(() => {
+    heading.current?.focus();
+  }, [step]);
 
-  async function verifyAndScore(event: React.FormEvent<HTMLFormElement>) {
+  function go(next: number) {
+    setError("");
+    setCode("");
+    setStep(next);
+  }
+  async function submit(event: React.FormEvent) {
     event.preventDefault();
-    setError(null);
-    if (otp !== demoOtp) {
-      setError("کد نمایشی درست نیست. برای ادامه، کد ۱۲۳۴۵۶ را وارد کنید.");
+    if (busy) return;
+    if (step === 0) {
+      const validated = { ...form };
+      for (const [key, title, min, max] of fields) {
+        const value = parseEntry(key, form[key]);
+        if (value === null || +value < min || +value > max) {
+          setInvalid(key);
+          setError(value === null
+            ? `${title} را به صورت عدد صحیح وارد کنید.`
+            : `${title} باید بین ${fa(String(min))} و ${fa(String(max))} باشد.`);
+          document.getElementById(key)?.focus();
+          return;
+        }
+        validated[key] = String(Number(value));
+      }
+      setInvalid(null);
+      setForm(validated);
+    }
+    if (step < 2) {
+      go(step + 1);
+      return;
+    }
+    if (code !== "123456") {
+      setError("کد را دوباره بررسی کنید.");
       return;
     }
     setBusy(true);
+    setError("");
     try {
-      const requestId = `applicant-demo-${crypto.randomUUID()}`;
-      const decision = await api.score({
-        person_id: requestId,
-        income: applicant.income,
-        age: applicant.age,
-        utilisation: applicant.utilisation,
-        ead: applicant.requestedAmount,
+      const response = await apply({
+        income: +form.income,
+        age: +form.age,
+        utilisation: +form.used / 100,
+        ead: +form.ead,
+        plan_id: plan || undefined,
       });
-      setResult(decision);
-      setStep(3);
-    } catch (reason) {
+      setResult(response);
+      go(3);
+    } catch {
       setError(
-        reason instanceof Error
-          ? `امکان اجرای نمونه نیست: ${reason.message}. اتصال را بررسی و دوباره تلاش کنید.`
-          : "امکان اجرای نمونه نیست. اتصال را بررسی و دوباره تلاش کنید.",
+        "نتیجه دریافت نشد. ممکن است درخواست ثبت شده باشد. بدون تغییر اطلاعات در همین صفحه دوباره تلاش کنید.",
       );
     } finally {
       setBusy(false);
     }
   }
 
-  function restart() {
-    setStep(0);
-    setConsent(false);
-    setOtp("");
-    setResult(null);
-    setError(null);
-  }
-
   return (
-    <div className="applicant-shell">
-      <header className="applicant-header">
-        <Link className="applicant-brand" to="/" aria-label="بازگشت به فضای سازمانی Nexus">
-          <span className="brand-mark" aria-hidden="true">
-            <svg viewBox="0 0 24 24" fill="none">
-              <path d="M5 5v14h5V10l9 9V5h-5v9L5 5Z" />
-            </svg>
-          </span>
-          <span><b>NEXUS</b><small>پیش‌نمایش مسیر متقاضی</small></span>
-        </Link>
-        <span className="status-pill neutral">فقط محیط نمایشی</span>
+    <main className="journey" dir="rtl" lang="fa">
+      <header>
+        <b>نکسوس</b>
+        <span>اعتبار خرید · نسخه آزمایشی</span>
       </header>
-
-      <main className="applicant-main">
-        <div className="applicant-title">
-          <h1>{step === 3 ? "نتیجه درخواست نمونه" : "درخواست اعتبار خرید"}</h1>
-          <p>پیش‌نمایش آموزشی درخواست در اپ ارائه‌دهنده</p>
-        </div>
-
-        <div className="applicant-demo-notice" role="note">
-          <strong>این فرایند شبیه‌سازی شده است.</strong>
-          <span>پیامک یا استعلام واقعی انجام نمی‌شود. اطلاعات واقعی وارد نکنید.</span>
-        </div>
-
-        <ol className="journey-route" aria-label="مراحل درخواست نمونه">
-          {steps.map((label, index) => (
-            <li
-              className={index < step ? "complete" : index === step ? "current" : ""}
-              key={label}
-              aria-current={index === step ? "step" : undefined}
-            >
-              <span className="route-node" aria-hidden="true" />
-              <span>{label}</span>
-            </li>
-          ))}
-        </ol>
-
-        {step === 0 && (
-          <section className="applicant-form-panel">
-            <h2>اطلاعات نمونه</h2>
-            <p className="panel-intro">نام و شماره تماس فقط نمایشی هستند؛ شناسه ساختگی و ویژگی‌های مالی برای ارزیابی به سرویس محلی می‌روند.</p>
-            <form
-              className="applicant-form"
-              onSubmit={(event) => {
-                event.preventDefault();
-                setError(null);
-                const phone = normalizeDigits(applicant.phone).replace(/[\s-]/g, "");
-                if (!/^09[0-9]{9}$/.test(phone)) {
-                  setError("شماره تماس نمونه باید ۱۱ رقم باشد و با ۰۹ شروع شود.");
-                  return;
-                }
-                setApplicant({ ...applicant, phone });
-                setStep(1);
-              }}
-            >
-              <label>
-                نام نمایشی
-                <input
-                  required
-                  maxLength={60}
-                  value={applicant.name}
-                  onChange={(event) => setApplicant({ ...applicant, name: event.target.value })}
-                />
-              </label>
-              <label>
-                شماره تماس نمونه
-                <input
-                  type="tel"
-                  required
-                  dir="ltr"
-                  value={applicant.phone}
-                  onChange={(event) => setApplicant({ ...applicant, phone: event.target.value })}
-                />
-              </label>
-              <label>
-                درآمد ماهانه نمونه
-                <span className="input-with-unit">
-                  <input
-                    type="number"
-                    required
-                    min={1}
-                    max={10000000}
-                    value={applicant.income}
-                    onChange={(event) => setApplicant({ ...applicant, income: Number(event.target.value) })}
-                  />
-                  <span>واحد نمونه</span>
-                </span>
-              </label>
-              <label>
-                سن
-                <input
-                  type="number"
-                  required
-                  min={18}
-                  max={100}
-                  value={applicant.age}
-                  onChange={(event) => setApplicant({ ...applicant, age: Number(event.target.value) })}
-                />
-              </label>
-              <label>
-                استفاده از اعتبار جاری
-                <span className="input-with-unit">
-                  <input
-                    type="number"
-                    required
-                    min={0}
-                    max={1}
-                    step="0.01"
-                    value={applicant.utilisation}
-                    onChange={(event) => setApplicant({ ...applicant, utilisation: Number(event.target.value) })}
-                  />
-                  <span>از ۰ تا ۱</span>
-                </span>
-              </label>
-              <label>
-                مبلغ درخواست نمونه
-                <span className="input-with-unit">
-                  <input
-                    type="number"
-                    required
-                    min={1}
-                    max={50000000}
-                    value={applicant.requestedAmount}
-                    onChange={(event) => setApplicant({ ...applicant, requestedAmount: Number(event.target.value) })}
-                  />
-                  <span>واحد نمونه</span>
-                </span>
-              </label>
-              <p className="privacy-note">
-                نام و شماره فقط در همین مرورگر نمایش داده می‌شوند و به API ارسال نمی‌شوند.
-                این نمونه هیچ شناسه ملی یا مدرک هویتی درخواست نمی‌کند.
+      <div className="journey-track" aria-hidden="true">
+        {stages.map((label, i) => (
+          <i key={label} className={i <= step ? "done" : ""} />
+        ))}
+      </div>
+      <p className="journey-step">
+        مرحله {fa(String(step + 1))} از ۴ · {stages[step]}
+      </p>
+      <h1 ref={heading} tabIndex={-1}>
+        {result
+          ? result.outcome === "approve" && result.plan?.guarantee_required
+            ? "اعتبار تأیید شد و بررسی ضمانت باقی مانده است"
+            : outcomes[result.outcome]
+          : [
+              "درخواست اعتبار خرید",
+              "اطلاعات را بررسی کنید",
+              "کد تأیید را وارد کنید",
+            ][step]}
+      </h1>
+      {!result ? (
+        <form onSubmit={submit}>
+          {step === 0 && (
+            <>
+              <p>
+                با اطلاعات فرضی امتحان کنید. همه مبالغ آزمایشی‌اند و اعتبار
+                واقعی صادر نمی‌شود.
               </p>
-              {error && <p className="inline-error" role="alert">{error}</p>}
-              <button className="button button-primary" type="submit">ادامه به رضایت نمونه</button>
-            </form>
-          </section>
-        )}
-
-        {step === 1 && (
-          <section className="applicant-form-panel">
-            <h2>رضایت برای ادامه نمونه</h2>
-            <p className="panel-intro">
-              در محصول واقعی، پیش از هر استعلام، ارائه‌دهنده باید مقصد و دلیل استفاده از داده را روشن کند.
-              این نسخه هیچ استعلام هویتی، اعتباری یا سابقه خریدی انجام نمی‌دهد.
-            </p>
-            <div className="consent-summary">
-              <div><span>داده استفاده‌شده</span><strong>ویژگی‌های مالی واردشده در فرم</strong></div>
-              <div><span>ارسال به</span><strong>API نمونه روی همین محیط</strong></div>
-              <div><span>داده خارج از مرورگر</span><strong>ویژگی‌های نمونه و شناسه رهگیری ساختگی</strong></div>
-            </div>
-            <label className="consent-check">
-              <input
-                type="checkbox"
-                checked={consent}
-                onChange={(event) => setConsent(event.target.checked)}
-              />
-              <span>می‌دانم این یک نمونه ساختگی است و فقط برای دیدن فرایند ادامه می‌دهم.</span>
-            </label>
-            <div className="form-actions">
-              <button className="button button-secondary" type="button" onClick={() => setStep(0)}>بازگشت</button>
-              <button
-                className="button button-primary"
-                type="button"
-                disabled={!consent}
-                onClick={() => {
-                  setError(null);
-                  setStep(2);
-                }}
-              >
-                ادامه به تأیید نمایشی
-              </button>
-            </div>
-          </section>
-        )}
-
-        {step === 2 && (
-          <section className="applicant-form-panel">
-            <h2>تأیید شماره · شبیه‌سازی</h2>
-            <p className="panel-intro">
-              در یک اتصال واقعی، کد یک‌بارمصرف توسط ارائه‌دهنده یا شریک او ارسال می‌شود.
-              در این نسخه پیامکی ارسال نشده است.
-            </p>
-            <div className="otp-demo">
-              <span>کد نمایشی</span>
-              <strong dir="ltr">۱۲۳۴۵۶</strong>
-            </div>
-            <form className="applicant-form" onSubmit={verifyAndScore}>
-              <label>
-                کد تأیید نمایشی
-                <input
-                  autoComplete="one-time-code"
-                  inputMode="numeric"
-                  pattern="[0-9]{6}"
-                  maxLength={6}
-                  required
-                  dir="ltr"
-                  value={otp}
-                  onChange={(event) => setOtp(normalizeDigits(event.target.value).replace(/\D/g, "").slice(0, 6))}
-                  placeholder="۶ رقم"
-                />
-              </label>
-              {error && <p className="inline-error" role="alert">{error}</p>}
-              <div className="form-actions">
-                <button className="button button-secondary" type="button" disabled={busy} onClick={() => setStep(1)}>بازگشت</button>
-                <button className="button button-primary" type="submit" disabled={busy}>
-                  {busy ? "در حال ارزیابی نمونه…" : "تأیید و مشاهده نتیجه"}
-                </button>
+              {session.development && (
+                <label className="plan-picker">
+                  طرح اقساطی آزمایشی
+                  <select value={plan} onChange={event => {
+                    const value = event.target.value;
+                    setPlan(value === "short-v1" || value === "extended-v1" ? value : "");
+                  }}>
+                    <option value="">فقط ارزیابی اعتبار</option>
+                    <option value="short-v1">۴ قسط · بدون ضمانت</option>
+                    <option value="extended-v1">۱۲ قسط · با ضمانت</option>
+                  </select>
+                  <small>انتخاب طرح روی امتیاز اعتباری اثر ندارد.</small>
+                </label>
+              )}
+              <div className="journey-fields">
+                {fields.map(([key, title, , , unit]) => (
+                  <label key={key} htmlFor={key}>
+                    {title}
+                    <span>
+                      <input
+                        id={key}
+                        dir="ltr"
+                        inputMode="numeric"
+                        aria-invalid={invalid === key}
+                        aria-describedby={invalid === key ? "field-error" : undefined}
+                        aria-required="true"
+                        value={form[key]}
+                        onChange={(e) => {
+                          if (invalid === key) {
+                            setInvalid(null);
+                            setError("");
+                          }
+                          setForm({ ...form, [key]: e.target.value });
+                        }}
+                      />
+                      {unit}
+                    </span>
+                    {invalid === key && <small id="field-error" role="alert">{error}</small>}
+                  </label>
+                ))}
               </div>
-              {busy && <p className="loading-state" aria-live="polite">درخواست نمونه به موتور تصمیم‌گیری محلی ارسال شده است.</p>}
-            </form>
-          </section>
-        )}
-
-        {step === 3 && result && (
-          <section className="applicant-result">
-            <div className="result-heading">
-              <span className={`status-pill ${outcomeTone(result.outcome)}`}>{outcomeLabel(result.outcome)} در نمونه</span>
-              <h2>
-                {result.outcome === "approve" && "نتیجه نمونه: تأیید"}
-                {result.outcome === "refer" && "نتیجه نمونه: نیازمند بررسی"}
-                {result.outcome === "decline" && "نتیجه نمونه: عدم تأیید"}
-              </h2>
-              <p>این نتیجه از مدل و سیاست آزمایشی محلی آمده است؛ اعتبار واقعی ایجاد نمی‌کند.</p>
-            </div>
-            <div className="result-facts">
-              <div><span>احتمال نکول مدل</span><strong>{formatNumber(result.probability * 100, 2)}٪</strong></div>
-              <div><span>نسخه مدل</span><strong dir="ltr">{result.model_version}</strong></div>
-              <div><span>نسخه سیاست</span><strong dir="ltr">{result.policy_version ?? "—"}</strong></div>
-            </div>
-            <section className="explanation-block">
-              <h3>چه چیزی در این ارزیابی اثر داشت؟</h3>
-              <ul>
-                {result.reason_codes.length > 0
-                  ? result.reason_codes.map((code) => <li key={code}>{reasonText(code)}</li>)
-                  : <li>مدل در این نمونه کد دلیل مشخصی برنگرداند.</li>}
-              </ul>
-            </section>
-            {result.outcome === "decline" && (
-              <section className="explanation-block">
-                <h3>گام‌های بعدی پیشنهادی</h3>
-                <ul>{suggestions(result).map((tip) => <li key={tip}>{tip}</li>)}</ul>
-                <p className="guidance-caveat">این پیشنهادها نتیجه را تغییر نمی‌دهند و تأیید در درخواست بعدی را تضمین نمی‌کنند.</p>
-              </section>
-            )}
-            {result.outcome === "refer" && (
-              <section className="explanation-block">
-                <h3>گام بعد</h3>
-                <p>در این نمونه، نتیجه برای بررسی بیشتر علامت‌گذاری شده است. این ارجاع به صف واقعی ارسال نشده است.</p>
-              </section>
-            )}
-            <p className="privacy-note">
-              شناسه پیگیری نمونه: <b dir="ltr">{result.decision_id}</b>
-            </p>
-            <div className="form-actions">
-              <button className="button button-secondary" type="button" onClick={restart}>شروع نمونه تازه</button>
-              <Link className="text-link" to="/">بازگشت به فضای سازمانی</Link>
-            </div>
-          </section>
-        )}
-      </main>
-      <footer className="applicant-footer">
-        نمونه نمایشی Nexus · اتصال واقعی پیامک، سرویس هویتی، داده‌های بیرونی و بانک اطلاعاتی متقاضی فعال نیست.
-      </footer>
-    </div>
+              <small>
+                اگر از هر ۱۰۰ واحد اعتبار، ۳۵ واحد خرج شده، عدد ۳۵ را وارد کنید.
+              </small>
+            </>
+          )}
+          {step === 1 && (
+            <>
+              {plan && <p className="plan-confirm">{plan === "short-v1"
+                ? "۴ قسط · بدون ضمانت" : "۱۲ قسط · با ضمانت"}</p>}
+              <dl>
+                {fields.map(([key, title, , , unit]) => (
+                  <div key={key}>
+                    <dt>{title}</dt>
+                    <dd>
+                      {fa(form[key])} {unit}
+                    </dd>
+                  </div>
+                ))}
+              </dl>
+              <label className="journey-consent">
+                <input type="checkbox" required />
+                موافقم این اطلاعات فرضی برای ارزیابی استفاده و نتیجه در پنل
+                آزمایشی ثبت شود.
+              </label>
+            </>
+          )}
+          {step === 2 && (
+            <>
+              <p>
+                پیامکی ارسال نمی‌شود. برای ادامه کد آزمایشی <b>۱۲۳۴۵۶</b> را
+                وارد کنید.
+              </p>
+              <input
+                className="journey-otp"
+                dir="ltr"
+                inputMode="numeric"
+                aria-label="کد تأیید"
+                autoComplete="one-time-code"
+                value={code}
+                onChange={(e) => {
+                  setError("");
+                  setCode(digits(e.target.value));
+                }}
+                required
+              />
+            </>
+          )}
+          {error && !invalid && <p role="alert">{error}</p>}
+          <button disabled={busy}>
+            {busy
+              ? "در حال بررسی…"
+              : ["ادامه", "تأیید اطلاعات", "مشاهده نتیجه"][step]}
+          </button>
+          {step > 0 && (
+            <button
+              className="back"
+              type="button"
+              disabled={busy}
+              onClick={() => go(step - 1)}
+            >
+              بازگشت
+            </button>
+          )}
+        </form>
+      ) : (
+        <>
+          <p>
+            {result.outcome === "approve"
+              ? "این تأیید آزمایشی است و تعهد مالی ایجاد نمی‌کند."
+              : result.outcome === "refer"
+                ? "هنوز تصمیم نهایی گرفته نشده است. در نسخه آزمایشی، بررسی انسانی انجام نمی‌شود."
+                : "می‌توانید اطلاعات مؤثر در ارزیابی را بررسی کنید. اصلاح اطلاعات، تأیید درخواست بعدی را تضمین نمی‌کند."}
+          </p>
+          {result.outcome !== "approve" && (
+            <ReviewPlan items={result.guidance} form={form} />
+          )}
+          {result.outcome !== "approve" && <FollowUp items={result.guidance} />}
+          {result.plan && <PlanTerms plan={result.plan} outcome={result.outcome} />}
+          <Receipt id={result.decision_id} />
+          <button
+            onClick={() => {
+              setPlan("");
+              setForm(initial);
+              setResult(null);
+              go(0);
+            }}
+          >
+            درخواست آزمایشی جدید
+          </button>
+        </>
+      )}
+      {!session.development&&<button className="back" onClick={endSession}>خروج از نکسوس</button>}
+    </main>
   );
 }
