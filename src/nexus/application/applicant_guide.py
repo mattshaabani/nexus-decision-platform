@@ -11,7 +11,9 @@ _provider_slots = BoundedSemaphore(3)
 
 TOPICS = {
     "RC:LOW_INCOME": "بررسی درآمد",
+    "RC:INCOME_BAND": "بررسی درآمد",
     "RC:HIGH_UTILISATION": "اعتبار مصرف‌شده",
+    "RC:UTILISATION_BAND": "اعتبار مصرف‌شده",
     "RC:AGE_BAND": "بررسی سن",
 }
 

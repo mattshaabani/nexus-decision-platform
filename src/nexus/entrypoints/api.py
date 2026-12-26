@@ -270,6 +270,13 @@ def preview_policy(
     }
 
 
+@app.get("/dashboard")
+def decision_dashboard(
+    principal: Annotated[Principal, Depends(require_scope("decision:read"))],
+) -> dict:
+    return _store.dashboard(principal.tenant_id)
+
+
 @app.get("/decisions")
 def recent_decisions(
     principal: Annotated[Principal, Depends(require_scope("decision:read"))],
@@ -701,14 +708,24 @@ def support_explain(
     if decision is None:
         raise HTTPException(status_code=404, detail="Decision not found")
 
-    if answer := guarantee_answer(req.question, decision):
+    history = None
+    if (
+        decision.plan and decision.plan.guarantee_required and decision.outcome == "approve"
+        and (
+            "decision:read" in principal.scopes
+            or (principal.development and "*" in principal.scopes)
+        )
+    ):
+        history = _store.guarantee_history(principal.tenant_id, decision.decision_id)
+    if answer := guarantee_answer(req.question, decision, history):
         _agent_audit.log_turn(
             turn_id=str(uuid.uuid4()),
             decision_id=decision.decision_id,
             tenant_id=decision.tenant_id,
             endpoint="/support/explain",
             prompt_text=req.question,
-            tools=["get_decision", "read_plan_terms"],
+            tools=["get_decision", "read_plan_terms"]
+            + (["read_guarantee_history"] if history is not None else []),
             citations=answer["citations"],
             model=answer["model"],
             cached=False,

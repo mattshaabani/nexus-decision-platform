@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from itertools import pairwise
 
 import numpy as np
 import pandas as pd
@@ -76,11 +77,6 @@ class Scorecard:
         return self._reasons(self._woe_matrix(row.to_frame().T)[0], top_k)
 
     def _reasons(self, values: np.ndarray, top_k: int) -> tuple[str, ...]:
-        label_map = {
-            "utilisation": "HIGH_UTILISATION",
-            "income": "LOW_INCOME",
-            "age": "AGE_BAND",
-        }
         contribs: list[tuple[str, float]] = []
         for f, woe in zip(self.features, values, strict=True):
             beta = self.coefficients[f]
@@ -91,9 +87,25 @@ class Scorecard:
         for name, contrib in contribs[:top_k]:
             if contrib <= 0:
                 continue  # skip non-adverse
-            label = label_map.get(name, name.upper())
+            label = self._reason_label(name)
             codes.append(f"RC:{label}")
         return tuple(codes)
+
+    def _reason_label(self, name: str) -> str:
+        """Only describe a direction supported by the fitted log-odds curve."""
+        if name == "age":
+            return "AGE_BAND"
+        if name not in ("income", "utilisation"):
+            return name.upper()
+        # Binning learns either direction. A positive contribution alone does
+        # not tell us whether the applicant is at the low or high end.
+        beta = self.coefficients[name]
+        effects = [beta * b.woe for b in self.binnings[name].bins]
+        if name == "income":
+            effects.reverse()
+        if effects[0] < effects[-1] and all(a <= b for a, b in pairwise(effects)):
+            return "LOW_INCOME" if name == "income" else "HIGH_UTILISATION"
+        return name.upper() + "_BAND"
 
     def score_one(self, row: pd.Series, top_k: int = 3) -> ScorecardResult:
         matrix = self._woe_matrix(row.to_frame().T)

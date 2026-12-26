@@ -280,17 +280,40 @@ class SqliteDecisionStore:
             clauses.append("(created_at, decision_id) < (?, ?)")
             values.extend(before)
         with closing(self._connect()) as conn:
-            rows = conn.execute(
-                "SELECT decision_id, person_id, created_at, outcome, probability, model_version, "
-                "json_extract(plan, '$.guarantee_required') AS guarantee_required, "
-                "(SELECT status FROM guarantee_events g WHERE g.tenant_id=decisions.tenant_id "
-                "AND g.decision_id=decisions.decision_id ORDER BY revision DESC LIMIT 1) "
-                "AS guarantee_status "
-                "FROM decisions WHERE "
-                + " AND ".join(clauses)
-                + " ORDER BY created_at DESC, decision_id DESC LIMIT ?",
-                [*values, limit],
-            ).fetchall()
+            return self._case_rows(conn, clauses, values, limit)
+
+    def dashboard(self, tenant_id: str) -> dict:
+        """Read tenant totals and the six visible rows from the same snapshot."""
+        with closing(self._connect()) as conn, conn:
+            conn.execute("BEGIN")
+            counts = {outcome.value: 0 for outcome in DecisionOutcome}
+            counts.update(conn.execute(
+                "SELECT outcome, COUNT(*) FROM decisions WHERE tenant_id = ? GROUP BY outcome",
+                (tenant_id,),
+            ).fetchall())
+            guaranteed = conn.execute(
+                "SELECT COUNT(*) FROM decisions WHERE tenant_id = ? AND outcome = 'approve' "
+                "AND plan IS NOT NULL AND json_extract(plan, '$.guarantee_required') = 1",
+                (tenant_id,),
+            ).fetchone()[0]
+            items = self._case_rows(conn, ["tenant_id = ?"], [tenant_id], 6)
+        return {"counts": counts, "guaranteed": guaranteed, "items": items}
+
+    @staticmethod
+    def _case_rows(
+        conn: sqlite3.Connection, clauses: list[str], values: list[str | int], limit: int
+    ) -> list[dict]:
+        rows = conn.execute(
+            "SELECT decision_id, person_id, created_at, outcome, probability, model_version, "
+            "json_extract(plan, '$.guarantee_required') AS guarantee_required, "
+            "(SELECT status FROM guarantee_events g WHERE g.tenant_id=decisions.tenant_id "
+            "AND g.decision_id=decisions.decision_id ORDER BY revision DESC LIMIT 1) "
+            "AS guarantee_status "
+            "FROM decisions WHERE "
+            + " AND ".join(clauses)
+            + " ORDER BY created_at DESC, decision_id DESC LIMIT ?",
+            [*values, limit],
+        ).fetchall()
         results = [dict(row) for row in rows]
         for item in results:
             if item["guarantee_required"] is not None:

@@ -24,6 +24,7 @@ export default function ApplicationsPage({
   remember?: (position: QueuePosition) => void;
 }) {
   const {can}=useAccess();
+  const [summary, setSummary] = useState<Awaited<ReturnType<typeof api.dashboard>> | null>(null);
   const [rows, setRows] = useState<CaseRow[]>([]);
   const [state, setState] = useState<"loading" | "ready" | "error">("loading");
   const [revision, refresh] = useState(0);
@@ -58,11 +59,12 @@ export default function ApplicationsPage({
       controller = new AbortController();
       const { signal } = controller;
       const request = overview
-        ? api.recent(signal).then((items) => ({ items, next: null }))
-        : api.search(filter, pages.at(-1) ?? null, signal);
+        ? api.dashboard(signal).then(summary => ({ items: summary.items, next: null, summary }))
+        : api.search(filter, pages.at(-1) ?? null, signal).then(data => ({...data, summary: null}));
       request
         .then((data) => {
           if (signal.aborted) return;
+          setSummary(data.summary);
           setRows(data.items);
           setNext(data.next);
           setState("ready");
@@ -85,10 +87,10 @@ export default function ApplicationsPage({
     return value ? { [kind]: value } : {};
   }
 
-  const counts = Object.entries(tones).map(([key, color]) => ({
+  const counts = (Object.keys(tones) as (keyof typeof tones)[]).map(key => ({
     key,
-    color,
-    count: rows.filter((row) => row.outcome === key).length,
+    color: tones[key],
+    count: summary?.counts[key] ?? 0,
   }));
   return (
     <div className="page-stack">
@@ -186,7 +188,7 @@ export default function ApplicationsPage({
         <>
           {overview && (
             <section className="workspace-panel">
-              <h2>{formatNumber(rows.length)} درخواست اخیر</h2>
+              <h2>{formatNumber(counts.reduce((sum, item) => sum + item.count, 0))} درخواست ثبت‌شده</h2>
               <div className="ledger-band" aria-hidden="true">
                 {counts.map((c) => (
                   <span
@@ -206,7 +208,7 @@ export default function ApplicationsPage({
                 ))}
               </div>
               <Link className="text-link guarantee-link" to="/applications" state={{guarantee:true}}>
-                مشاهده همه تأییدها با شرط ضمانت
+                مشاهده همه تأییدها با شرط ضمانت · {formatNumber(summary?.guaranteed ?? 0)}
               </Link>
             </section>
           )}
@@ -242,7 +244,7 @@ export default function ApplicationsPage({
                 کنید.
               </p>
             )}
-            {rows.slice(0, overview ? 6 : rows.length).map((row) => (
+            {rows.map((row) => (
               <div className="case-entry" key={row.decision_id}>
                 <Link
                   className="ledger-row"

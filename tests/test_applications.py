@@ -15,7 +15,9 @@ CASE = {"income": 62000, "age": 38, "utilisation": 0.28, "ead": 10000}
     ("code", "sections"),
     [
         ("RC:LOW_INCOME", [1, 4]),
+        ("RC:INCOME_BAND", [1, 4]),
         ("RC:HIGH_UTILISATION", [2, 4]),
+        ("RC:UTILISATION_BAND", [2, 4]),
         ("RC:AGE_BAND", [3, 4]),
         ("UNKNOWN", [4]),
     ],
@@ -118,6 +120,10 @@ def test_history_across_pages_and_tenants(app_client, monkeypatch):
         probability=0.3,
         outcome=DecisionOutcome.DECLINE,
     )
+    empty = app_client.get("/dashboard").raise_for_status().json()
+    assert empty == {
+        "items": [], "counts": {"decline": 0, "approve": 0, "refer": 0}, "guaranteed": 0
+    }
     for i in range(103):
         api._store.save(original.model_copy(update={"decision_id": f"case-{i:03d}"}))
     api._store.save(original.model_copy(update={"decision_id": "foreign", "tenant_id": "other"}))
@@ -126,6 +132,10 @@ def test_history_across_pages_and_tenants(app_client, monkeypatch):
     def search(**params):
         return app_client.post("/decisions/search", json=params).raise_for_status().json()
 
+    overview = app_client.get("/dashboard").raise_for_status().json()
+    assert overview["counts"] == {"decline": 104, "approve": 0, "refer": 0}
+    assert overview["items"] == search(limit=6)["items"]
+    assert all("features" not in item for item in overview["items"])
     page = search(person_id="opaque", limit=100)
     assert len(page["items"]) == 100
     assert page["items"][0]["decision_id"] == "case-102"
@@ -139,6 +149,9 @@ def test_history_across_pages_and_tenants(app_client, monkeypatch):
     assert app_client.post("/decisions/search", json={"tenant_id": "other"}).status_code == 422
     monkeypatch.setenv("NEXUS_DEV_TENANT_ID", "other")
     assert [d["decision_id"] for d in search(person_id="opaque")["items"]] == ["foreign"]
+    assert app_client.get("/dashboard").json()["counts"]["decline"] == 1
+    monkeypatch.setenv("NEXUS_DEV_SCOPES", "application:create")
+    assert app_client.get("/dashboard").status_code == 403
 
 
 def test_busy_guide_returns_local_passage(monkeypatch):
@@ -325,6 +338,10 @@ def test_guarantee_search(app_client, monkeypatch):
     )
     app_client.post("/applications", json=dict(CASE, plan_id="extended-v1")).raise_for_status()
 
+    overview = app_client.get("/dashboard").raise_for_status().json()
+    assert overview["guaranteed"] == 2
+    assert overview["counts"] == {"approve": 4, "refer": 0, "decline": 1}
+
     def search(**kwargs):
         criteria = dict(outcome="approve", limit=1, guarantee_required=True)
         return (
@@ -394,3 +411,50 @@ def test_guarantee_review_race_and_access(app_client, monkeypatch):
     assert original == final
     rows = app_client.post("/decisions/search", json={"guarantee_required": True}).json()["items"]
     assert rows[0]["guarantee_status"] == "verified"
+
+
+def test_support_uses_latest_authorized_guarantee_event(app_client, monkeypatch):
+    snapshot = api._load_model_snapshot(None)
+    snapshot.scorecard.score_one = lambda _: SimpleNamespace(
+        score=600, probability=0.01, reason_codes=[]
+    )
+    receipt = app_client.post("/applications", json=dict(CASE, plan_id="extended-v1")).json()
+    decision_id = receipt["decision_id"]
+    audit = []
+    monkeypatch.setattr(
+        api, "_agent_audit", SimpleNamespace(log_turn=lambda **kw: audit.append(kw))
+    )
+    monkeypatch.setattr(api, "_llm", None)
+
+    def ask():
+        body = {"decision_id": decision_id, "question": "وضعیت ضمانت چیست؟"}
+        return app_client.post("/support/explain", json=body).raise_for_status().json()
+
+    assert ask()["guarantee_revision"] == 0
+    for revision, (status, phrase) in enumerate(
+        [
+            ("received", "در انتظار بررسی"),
+            ("correction", "نیاز به اصلاح"),
+            ("received", "در انتظار بررسی"),
+            ("verified", "تأیید شده است"),
+        ]
+    ):
+        events = (
+            app_client.post(
+                f"/decisions/{decision_id}/guarantee", json={"revision": revision, "status": status}
+            )
+            .raise_for_status()
+            .json()
+        )
+        reply = ask()
+        assert reply["guarantee_revision"] == revision + 1
+        assert phrase in reply["explanation"]
+        assert reply["cited_chunk_ids"] == ["extended-v1", f"guarantee-{revision + 1}"]
+        assert reply["citations"][-1]["recorded_at"] == events[-1]["recorded_at"]
+        assert audit[-1]["citations"] == reply["citations"]
+    monkeypatch.setenv("NEXUS_DEV_SCOPES", "support:explain")
+    restricted = ask()
+    assert restricted["guarantee_revision"] is None
+    assert restricted["cited_chunk_ids"] == ["extended-v1"]
+    assert "تأیید شده است" not in restricted["explanation"]
+    assert "read_guarantee_history" not in audit[-1]["tools"]

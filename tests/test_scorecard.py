@@ -70,3 +70,24 @@ def test_single_and_batch_paths_agree():
         assert np.isclose(result.score, scores[i])
         assert np.isclose(result.probability, probabilities[i])
         assert result.reason_codes == model.reason_codes(row)
+
+
+def test_reason_direction_follows_fitted_curve_without_changing_score():
+    # Deliberately invert the usual relationship in the second population.
+    for target, risky, expected in [
+        ([1, 0], 0, {"RC:LOW_INCOME", "RC:HIGH_UTILISATION"}),
+        ([0, 1], 1, {"RC:INCOME_BAND", "RC:UTILISATION_BAND"}),
+    ]:
+        df = pd.DataFrame({
+            "income": [20_000, 90_000] * 80,
+            "utilisation": [0.95, 0.1] * 80,
+            "default": target * 80,
+        })
+        model = fit_scorecard(
+            df, "default", ["income", "utilisation"], max_bins=2, min_bin_size=20
+        )
+        result = model.score_one(df.iloc[risky])
+        assert set(result.reason_codes) == expected
+        assert model.reason_codes(df.iloc[1 - risky]) == ()
+        assert np.isclose(result.score, model.score(df)[risky])
+        assert np.isclose(result.probability, model.predict_proba(df)[risky])

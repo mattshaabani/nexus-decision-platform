@@ -526,3 +526,21 @@ body:has(.journey) {
   padding-inline-start: 20px;
   line-height: 2;
 }
+
+.guide-action {
+  margin-top: 12px;
+  padding: 14px;
+  border-inline-start: 3px solid #08746c;
+  background: #f7faf9;
+  color: #163342;
+  line-height: 1.9;
+  overflow-wrap: anywhere;
+}
+.guide-action small {
+  display: block;
+  color: #364e61;
+}
+.journey .guide-action button {
+  text-align: center;
+  border: 1px solid #89b7b2;
+}

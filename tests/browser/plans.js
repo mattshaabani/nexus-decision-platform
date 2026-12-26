@@ -83,6 +83,14 @@ async page => {
   for (const [index, action] of [0,0,0,1].entries()) {
     await actions.nth(action).click();
     await events.nth(index).waitFor();
+    if(await page.locator(".agent-answer-text").count()) throw Error("Stale answer visible");
+    await page.locator(".agent-suggestion").filter({hasText:"ضمانت"}).click();
+    await page.locator(".agent-question-form button").click();
+    const expected=["در انتظار بررسی","نیاز به اصلاح","در انتظار بررسی","تأیید شده است"][index];
+    await page.locator(".agent-answer-text").filter({hasText:expected}).waitFor();
+    const source=page.locator(".agent-source").last();
+    await source.locator("summary").filter({hasText:"guarantee-"+(index+1)}).click();
+    await source.locator("time").waitFor();
     await pause();
   }
   await events.nth(3).waitFor();

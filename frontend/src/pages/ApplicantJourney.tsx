@@ -36,7 +36,44 @@ function parseEntry(key: FieldKey, raw: string) {
   return null;
 }
 
-function FollowUp({items}: {items: ApplicationResult["guidance"]}) {
+type GuideItems = ApplicationResult["guidance"];
+
+function ReviewDraft({id, factors}: {id: string; factors: GuideItems}) {
+  const [message, setMessage] = useState("");
+  const subjects = factors.map(item => item.title).join("، ");
+  const draft = `سلام، لطفاً نتیجه درخواست با شناسه ${id} را بازبینی کنید. ` +
+    (subjects ? `درباره این موارد توضیح می‌خواهم: ${subjects}. ` : "") +
+    "اگر اطلاعات ثبت‌شده نیاز به اصلاح دارد، لطفاً روش اصلاح و زمان امکان ارزیابی مجدد را اعلام کنید.";
+  async function copyDraft() {
+    try {
+      await navigator.clipboard.writeText(draft);
+      setMessage("متن کپی شد. پیامی ارسال نشده است.");
+    } catch {
+      setMessage("متن بالا را انتخاب و کپی کنید.");
+    }
+  }
+  return (
+    <div className="guide-action">
+      <strong>پیش‌نویس پیام برای پشتیبانی</strong>
+      <div>{draft}</div>
+      <small>این متن شامل شناسه پیگیری است. فقط برای پشتیبانی رسمی ارائه‌دهنده بفرستید.</small>
+      <button type="button" onClick={copyDraft}>کپی متن پیام</button>
+      <small role="status">{message}</small>
+    </div>
+  );
+}
+
+function FollowUp({items, checked, id}: {items: GuideItems; checked: string[]; id: string}) {
+  const factors = items.filter(item => reviewFields.has(item.source));
+  const next = factors.find(item => !checked.includes(item.source));
+  function focusNext() {
+    const section = document.getElementById("review-" + next?.source);
+    if (section instanceof HTMLDetailsElement) {
+      section.open = true;
+      section.querySelector("summary")?.focus();
+      section.scrollIntoView({block: "center"});
+    }
+  }
   const [query, setQuery] = useState("");
   const {topics, passages} = searchGuide(query, items);
   const [active, setActive] = useState<GuideTopic | null>(null);
@@ -89,6 +126,19 @@ function FollowUp({items}: {items: ApplicationResult["guidance"]}) {
           </button>
           {active === topic && (
             <>
+              {topic === "improve" && factors.length > 0 && (
+                <div className="guide-action" aria-live="polite">
+                  {next ? <>
+                    <strong>گام بعدی شما · {next.title}</strong>
+                    <div>{next.text}</div>
+                    <button type="button" onClick={focusNext}>دیدن مقدار ثبت‌شده</button>
+                  </> : <>
+                    <strong>همه موارد را بررسی کردید</strong>
+                    <div>اگر مغایرتی دیدید، از بخش «چگونه درخواست بازبینی بدهم؟» متن پیام به پشتیبانی را آماده کنید.</div>
+                  </>}
+                </div>
+              )}
+              {topic === "review" && <ReviewDraft id={id} factors={factors} />}
               <p role="status">{answers[topic] === "" ? "پاسخ دریافت نشد." : answers[topic] ?? "در حال جست‌وجو…"}</p>
               {answers[topic] === "" && (
                 <button type="button" onClick={() => void load(topic)}>تلاش دوباره</button>
@@ -109,13 +159,15 @@ const reviewFields = new Map<string, keyof typeof initial>([
   ["guide-fa-v1-3", "age"],
 ]);
 
-function ReviewPlan({items, form}: {
+function ReviewPlan({items, form, id}: {
+  id: string;
   items: ApplicationResult["guidance"];
   form: typeof initial;
 }) {
   const [checked, setChecked] = useState<string[]>([]);
   const total = items.filter(item => reviewFields.has(item.source)).length;
   return (
+    <>
     <section className="journey-help">
       <h2>چه کاری می‌توانم انجام دهم؟</h2>
       {total > 0 && (
@@ -131,7 +183,7 @@ function ReviewPlan({items, form}: {
         const key = reviewFields.get(item.source);
         const done = checked.includes(item.source);
         return (
-          <details key={item.source} open={i === 0}>
+          <details key={item.source} id={"review-" + item.source} open={i === 0}>
             <summary>{item.title}{done && " · بررسی شد"}</summary>
             {key && (
               <strong className="review-value">
@@ -154,6 +206,8 @@ function ReviewPlan({items, form}: {
       })}
       {!items.length && <p>برای بازبینی اطلاعات، شناسه پیگیری را به پشتیبانی ارائه دهید.</p>}
     </section>
+    <FollowUp items={items} checked={checked} id={id} />
+    </>
   );
 }
 
@@ -395,9 +449,8 @@ export default function ApplicantJourney() {
                 : "می‌توانید اطلاعات مؤثر در ارزیابی را بررسی کنید. اصلاح اطلاعات، تأیید درخواست بعدی را تضمین نمی‌کند."}
           </p>
           {result.outcome !== "approve" && (
-            <ReviewPlan items={result.guidance} form={form} />
+            <ReviewPlan items={result.guidance} form={form} id={result.decision_id} />
           )}
-          {result.outcome !== "approve" && <FollowUp items={result.guidance} />}
           {result.plan && <PlanTerms plan={result.plan} outcome={result.outcome} />}
           <Receipt id={result.decision_id} />
           <button

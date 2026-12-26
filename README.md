@@ -13,7 +13,7 @@ Nexus helps a risk team answer two questions about an application. **Why did the
 | Audience | Workflow | Current boundary |
 | --- | --- | --- |
 | Applicant | Follow the Persian application flow at `/apply`, enter sample details and receive an API decision. | Verification uses a demo code. |
-| Risk and operations | Open a decision by ID, inspect its reasons and compare outcomes. | The dashboard summarizes up to 100 recent saved decisions for the tenant. Search all saved decisions by exact tracking or applicant reference at `/applications`. |
+| Risk and operations | Open a decision by ID, inspect its reasons and compare outcomes. | The dashboard counts all saved decisions for the tenant and shows the latest six. Search all saved decisions by exact tracking or applicant reference at `/applications`. |
 | Model team | Train a scorecard, evaluate it on a later period, inspect the model card and check promotion criteria. | The synthetic experiment and the separate UCI benchmark serve different purposes. Neither validates a local lending policy. |
 | Support and finance | Try policy retrieval, decision explanations and FP&A variance investigation. | The default language model returns a canned response. Support tools cannot change a credit outcome. |
 

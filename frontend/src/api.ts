@@ -88,6 +88,7 @@ export type ResearchBenchmarkPrediction = {
 };
 
 export type ExplainResponse = {
+  guarantee_revision?: number | null;
   decision_id: string;
   outcome: string;
   explanation: string;
@@ -96,6 +97,7 @@ export type ExplainResponse = {
     title: string;
     source: string;
     score?: number;
+    recorded_at?: string;
     excerpt: string;
   }>;
   model: string;
@@ -220,7 +222,11 @@ export const api = {
       body: JSON.stringify({ topic }),
       signal: AbortSignal.timeout(8000),
     }),
-  recent: (signal?: AbortSignal) => request<CaseRow[]>("/decisions", {signal}),
+  dashboard: (signal: AbortSignal) => request<{
+    items: CaseRow[];
+    counts: Record<"approve" | "refer" | "decline", number>;
+    guaranteed: number;
+  }>("/dashboard", {signal}),
   apply: (
     key: string,
     body: { income: number; age: number; utilisation: number; ead: number; plan_id?: Plan['plan_id'] },

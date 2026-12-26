@@ -71,9 +71,22 @@ async page => {
     if(await answer.innerText()!=="amount") throw Error("Late answer replaced selection");
     await buttons.nth(0).click();
     await answer.filter({hasText:"improve"}).waitFor();
+    const action=tab.locator(".guide-action");
+    await action.locator("strong").filter({hasText:"اعتبار مصرف‌شده"}).waitFor();
+    await action.locator("button").click();
+    if(!(await plan.locator("summary").first().evaluate(el=>el===document.activeElement)))
+      throw Error("Focus did not reach next field");
+    await checks.first().check();
+    await action.getByText("همه موارد را بررسی کردید").waitFor();
+    await checks.nth(1).uncheck();
+    await action.locator("strong").filter({hasText:"درآمد"}).waitFor();
     await buttons.nth(2).click();
-    await tab.locator(".follow-up button:not([aria-expanded])").click();
+    await tab.getByRole("button",{name:"تلاش دوباره"}).click();
     await answer.filter({hasText:"review"}).waitFor();
+    await action.locator("button").click();
+    const draft=await tab.evaluate(()=>window.copied);
+    if(!draft.includes(id)||!draft.includes("بررسی درآمد")||!draft.includes("اعتبار مصرف‌شده")
+      ||/[۰-۹]/.test(draft)||draft.replace(id,"").match(/[0-9]/)) throw Error("Unexpected draft content");
     await tab.locator(".receipt button").click();
     if(await tab.evaluate(()=>window.copied)!==id) throw Error("Wrong tracking ID");
     if(await tab.evaluate(()=>document.documentElement.scrollWidth>innerWidth)) throw Error("Overflow");

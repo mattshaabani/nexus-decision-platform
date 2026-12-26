@@ -44,7 +44,9 @@ const suggestedQuestions = [
 
 const factors = new Map([
   ["RC:LOW_INCOME", "درآمد ماهانه"],
+  ["RC:INCOME_BAND", "درآمد ماهانه"],
   ["RC:HIGH_UTILISATION", "نسبت اعتبار مصرف‌شده"],
+  ["RC:UTILISATION_BAND", "نسبت اعتبار مصرف‌شده"],
   ["RC:AGE_BAND", "بازه سنی"],
 ]);
 
@@ -326,7 +328,12 @@ export default function DecisionDetailPage() {
 
       <DecisionBasis data={data} />
       {data.plan?.guarantee_required && data.outcome === "approve" && data.guarantee_history &&
-        <GuaranteeReview key={id} id={id} initial={data.guarantee_history} />}
+        <GuaranteeReview key={id} id={id} history={data.guarantee_history}
+          onUpdate={events => setLoaded(previous =>
+            previous.id === id && previous.data && events.length > (previous.data.guarantee_history?.length ?? 0)
+              ? {...previous, data: {...previous.data, guarantee_history: events}}
+              : previous
+          )} />}
       {data.plan && <PlanTerms plan={data.plan} outcome={data.outcome} />}
 
       <section className="workspace-panel evidence-panel">
@@ -502,7 +509,10 @@ export default function DecisionDetailPage() {
             <span>امتیاز بازپخش: {typeof actionState.replay.replay_score === "number" ? formatNumber(actionState.replay.replay_score, 2) : "—"}</span>
           </div>
         )}
-        {actionState?.explanation && (
+        {actionState?.explanation?.guarantee_revision != null &&
+          actionState.explanation.guarantee_revision !== data.guarantee_history?.length ? (
+          <p role="status">وضعیت ضمانت تغییر کرده است. آخرین وضعیت پرونده را بررسی کنید و دوباره بپرسید.</p>
+        ) : actionState?.explanation && (
           <article className="agent-answer" aria-live="polite">
             <div className="agent-answer-heading">
               <h3>پاسخ دستیار</h3>
@@ -555,6 +565,7 @@ export default function DecisionDetailPage() {
                       <code dir="ltr">{citation.chunk_id}</code>
                     </summary>
                     <p dir="auto">{citation.excerpt}</p>
+                    {citation.recorded_at && <time>{decisionTime(citation.recorded_at)}</time>}
                     <small dir="auto">{citation.source}</small>
                   </details>
                 ))}
